@@ -28,6 +28,9 @@
 #   2b. CAMPS-PP, CAMPS and MPS at ε = 0.3 with the cap lowered to the last layer tc at which
 #      each of them has a run with a new largest value, and that value as budget: that run
 #      reaches its budget exactly on the cap and must report (tc, 1).
+#   2c. CAMPS and MPS only, ε = 0.3, site 1, camps_χmax ≠ mps_χmax chosen so that either
+#      method on the other's budget stops at another layer (one budget binds, the other
+#      doesn't): a script that hands one method's χmax to the other's driver fails.
 #   3. `eps_mode = :random`, samples = 2, all four methods, εs = 0.1, 0.3, sites 5, 2, 4 (not
 #      sorted, so a script that sorts them or runs them sorted fails):
 #      - the u of each (sample, ε) in eps_kim.txt is
@@ -558,6 +561,38 @@ if get(ENV, "STABSANDWICH_SLOW", "") != ""
               test_checks(checks)
             else
               @info "Comptime_kim.jl (budgets on the cap) failed" stdout_ err
+            end
+          end
+        end
+
+        # 2c. CAMPS and MPS on different χmax, so that either method on the other's budget
+        # stops elsewhere: a script that hands mps_χmax to the CAMPS driver, or camps_χmax to
+        # the MPS driver (after validating each), fails "stop layers as predicted". Run 2 can't
+        # show this: at N = 6, ε = 0.3, CAMPS's bond dimension jumps from 1 to 8 at layer 3,
+        # so every CAMPS budget in 2 … 8 stops it there, and both budgets bind in run 2.
+        # Candidates per method: each value ≥ 2 of the ε = 0.3, site-1 run, and one above its
+        # largest (never binds); the largest pair (CAMPS first) that moves a stop both ways.
+        @testset "2c. CAMPS and MPS budgets not swapped" begin
+          ref1(m) = ref[(m, 0.3, 1)]                        # run 1 of run 1: site 1
+          stop1(m, B) = predicted_stop(ref1(m), B, tmax)
+          cands(m) = sort(unique([[v for (l, v) in ref1(m) if 1 <= l <= tmax && v >= 2]; maximum(values(ref1(m))) + 1]))
+          χpairs = [(bc, bm) for bc in cands("camps"), bm in cands("mps")
+                    if bc != bm && stop1("camps", bc) != stop1("camps", bm) && stop1("mps", bm) != stop1("mps", bc)]
+          @test !isempty(χpairs)                                   # premise
+          if !isempty(χpairs)
+            χb = Dict(zip(("camps", "mps"), maximum(χpairs)))
+            wants(m, ε, rr) = stop1(m, χb[m])
+            out2c = joinpath(dir, "chimax")
+            code, stdout_, err = run_script(SCRIPT, "N=$N", "t_max=$tmax", "methods=camps,mps",
+              "εs=0.3", "sites=1", "campspp_χ=4", EXACT...,
+              "camps_χmax=$(χb["camps"])", "mps_χmax=$(χb["mps"])", "outdir=$out2c")
+            @test code == 0
+            if code == 0
+              checks, _ = check_run(out2c; methods = ["camps", "mps"], εs = [0.3], sites = [1],
+                samples = 1, dense = udense, stops = wants)
+              test_checks(checks)
+            else
+              @info "Comptime_kim.jl (CAMPS/MPS budgets) failed" stdout_ err
             end
           end
         end
