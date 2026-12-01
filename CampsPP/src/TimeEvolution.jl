@@ -352,8 +352,9 @@ end
 
 """```campssrc_circuit_dynamics(ψ, gates, phases, thl, obs[, output]; criterion = :entangle, strategy = :brickwork, showprogress = false, layer_ends = nothing, track = false, χmax = nothing)```
 
-CAMPS with SVD truncation instead of disentangling ("CAMPS (SVD)" in the progress lines).
-Evolve a copy of the CAMPS ψ through the whole circuit with the truncating `apply!(ψ, P, ϕ, thl)`.
+CAMPS without analytical (per-gate) disentangling: non-Clifford gates go straight into the MPS
+with SVD truncation, while the search disentangler still runs at layer ends until truncation
+starts ("CAMPS (SVD)" in the progress lines). Evolve a copy of the CAMPS ψ through the whole circuit with the truncating `apply!(ψ, P, ϕ, thl)`.
 ⟨obs⟩ is recorded at the start and at every record point (the end of each layer in `layer_ends`,
 or every gate if it is `nothing`), and also appended to the file `output` if one is given. At each
 record point the layer-end disentangler (`criterion`, `strategy`, at most N sweeps, `min_diff = 6`)
