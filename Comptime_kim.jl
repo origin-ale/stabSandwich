@@ -327,7 +327,7 @@ for (iε, ε) in enumerate(εs)
     end
 
     ncap = count(==(0), stop_flags)
-    log_message("ε=$ε $m: $ncap of $R runs stopped on the cap t_max = $t_max without reaching $(budget_names[m]) = $B")
+    ncap > 0 && log_message("ε=$ε $m: $ncap of $R runs stopped on the cap t_max = $t_max without reaching $(budget_names[m]) = $B")
 
     push_stats!(time_stats, m, times)
     push_stats!(gc_stats, m, gctimes)
