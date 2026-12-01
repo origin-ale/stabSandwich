@@ -30,7 +30,6 @@ xlab(f) = (system(sprintf("grep -ac 'magic_counts=' '%s'", f)) + 0 > 0) ? "Doped
 
 set term png size 850, 600 font ",16"
 
-set title "46-qubit 23-layer XXZ circuit" font ",24"
 set logscale y
 set format y "%1g"
 set ylabel "Time (s)"
@@ -55,6 +54,7 @@ label(m) = pick(m, "CAMPS-PP", "CAMPS", "PP")
 thlof(m) = pick(m, "10^{-10}", "10^{-12}", "10^{-10}")
 first_file = fileof(word(mlist, 1), "comptime")
 set xlabel xlab(first_file)
+set title xxz_layers_title(first_file) font ",24"
 
 # The p spacing is 0.005, so boxes must be far narrower than that; `dx` also
 # offsets the two methods sideways so their boxes sit side by side instead of

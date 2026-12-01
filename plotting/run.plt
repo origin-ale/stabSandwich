@@ -22,6 +22,13 @@ if (exists("run")) {
 #   method_pos(f, m)  method m's 0-based position in the methods= header of
 #                file f, -1 if the run didn't include it, 0 for a file without
 #                the header (old data, one method per file)
+#   nqubits(f)   N from the "N=…" field of file f's header line, "?" if none
+#   xxz_title(f)         "<N>-qubit XXZ circuit", N from file f's header
+#   xxz_layers_title(f)  "<N>-qubit <N/2>-layer XXZ circuit" (Comptime_prob_tm.jl
+#                runs N/2 layers); "?-qubit XXZ circuit" if f has no N
 if (strlen(rundir) == 0) { exit status 1 }
 plot_dir(d) = system("plotting/run_dirs.sh plotdir ".d)
 method_pos(f, m) = system(sprintf("plotting/run_dirs.sh method '%s' '%s'", f, m)) + 0
+nqubits(f) = (_nq = system(sprintf("plotting/run_dirs.sh N '%s'", f)), strlen(_nq) ? _nq : "?")
+xxz_title(f) = nqubits(f)."-qubit XXZ circuit"
+xxz_layers_title(f) = (_nq = nqubits(f), _nq eq "?" ? "?-qubit XXZ circuit" : sprintf("%s-qubit %d-layer XXZ circuit", _nq, int(_nq)/2))

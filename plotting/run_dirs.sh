@@ -18,6 +18,9 @@
 #       Prints METHOD's 0-based position in the "methods=…" list of FILE's
 #       first (header) line (methods=a,b or Julia's methods=[:a, :b]), -1 if
 #       the list doesn't include it. A FILE without the list gives 0.
+#   run_dirs.sh N FILE
+#       Prints the qubit number N from the "N=…" field of FILE's first (header)
+#       line; empty if the header has none.
 set -u
 die() { echo "run_dirs.sh: $*" >&2; exit 1; }
 norm() { local d=${1#./}; echo "${d%/}"; }
@@ -62,5 +65,10 @@ method)
   [ -n "$ms" ] || { echo 0; exit 0; }
   echo "$ms" | tr ',' '\n' | awk -v m="$3" '$0 == m { p = NR - 1 } END { print (p == "" ? -1 : p) }'
   ;;
-*) die "usage: run_dirs.sh data DATADIR [RUN] | plotdir DIR... | method FILE METHOD" ;;
+N)
+  [ $# -eq 2 ] || die "usage: run_dirs.sh N FILE"
+  [ -f "$2" ] || die "no $2"
+  head -1 "$2" | grep -oE '(^|[ #])N=[0-9]+' | head -1 | cut -d= -f2
+  ;;
+*) die "usage: run_dirs.sh data DATADIR [RUN] | plotdir DIR... | method FILE METHOD | N FILE" ;;
 esac

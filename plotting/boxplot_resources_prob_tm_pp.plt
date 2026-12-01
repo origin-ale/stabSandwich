@@ -19,7 +19,7 @@ datafile = dir."/resources_prob_tm_NP_pp.txt"
 load "plotting/box_setup.plt"
 set output plotdir."/Resources_prob_tm_NP_pp_box.png"
 ylab = "N. of Pauli strings"
-plottitle = "46-qubit XXZ circuit — PP Pauli string number"
+plottitle = xxz_title(datafile)." — PP Pauli string number"
 load "plotting/box_panels.plt"
 
 # == Mean Pauli weight ==================================================================
@@ -27,7 +27,7 @@ datafile = dir."/resources_prob_tm_PW_pp.txt"
 load "plotting/box_setup.plt"
 set output plotdir."/Resources_prob_tm_PW_pp_box.png"
 ylab = "Avg. Pauli weight"
-plottitle = "46-qubit XXZ circuit — PP mean Pauli weight"
+plottitle = xxz_title(datafile)." — PP mean Pauli weight"
 load "plotting/box_panels.plt"
 
 # == Mean Pauli weight, log-log =========================================================
@@ -39,7 +39,7 @@ logx = 1
 load "plotting/box_setup.plt"
 set output plotdir."/Resources_prob_tm_PW_pp_box_loglog.png"
 ylab = "Avg. Pauli weight"
-plottitle = "46-qubit XXZ circuit — PP mean Pauli weight (log-log)"
+plottitle = xxz_title(datafile)." — PP mean Pauli weight (log-log)"
 load "plotting/box_panels.plt"
 
 # == Mean |Pauli coefficient| ===========================================================
@@ -47,5 +47,5 @@ datafile = dir."/resources_prob_tm_PC_pp.txt"
 load "plotting/box_setup.plt"
 set output plotdir."/Resources_prob_tm_PC_pp_box.png"
 ylab = "Avg. |Pauli coeff.|"
-plottitle = "46-qubit XXZ circuit — PP mean Pauli coeff."
+plottitle = xxz_title(datafile)." — PP mean Pauli coeff."
 load "plotting/box_panels.plt"

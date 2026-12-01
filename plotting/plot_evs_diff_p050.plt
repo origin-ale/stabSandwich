@@ -48,7 +48,7 @@ paired = '< paste '.input1.' '.input2
 
 # --- expectation values ---
 set output plotdir."/EVs_".tag.".png"
-set title "46-qubit 23-layer XXZ circuit, ".ptitle font ",24"
+set title xxz_layers_title(input1).", ".ptitle font ",24"
 set ylabel "Expectation value"
 set key top left
 
@@ -57,7 +57,7 @@ plot input1 index idx using 1:2:3 with yerrorlines title "CAMPS-PP (thl 10^{-".t
 
 # --- pointwise difference ---
 set output plotdir."/EVs_".tag."_diff.png"
-set title "46-qubit 23-layer XXZ circuit, ".ptitle font ",24"
+set title xxz_layers_title(input1).", ".ptitle font ",24"
 set ylabel "Difference"
 set key top left
 

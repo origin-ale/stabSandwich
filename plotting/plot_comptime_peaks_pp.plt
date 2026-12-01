@@ -25,7 +25,7 @@ set output plotdir."/Peaks_prob_tm_time_pp_hist.png"
 set xlabel "log_{10}(computation time / s)"
 binexpr = "log10($2)"
 w = 0.2
-plottitle = sprintf("46-qubit XXZ circuit — PP computation time (%d samples per %s)", nsamples(datafile), blockvar(datafile))
+plottitle = xxz_title(datafile).sprintf(" — PP computation time (%d samples per %s)", nsamples(datafile), blockvar(datafile))
 load "plotting/hist_panels.plt"
 
 # == GC time as a fraction of the total =================================================
@@ -35,5 +35,5 @@ set output plotdir."/Peaks_prob_tm_gcfrac_pp_hist.png"
 set xlabel "GC time (% of total)"
 binexpr = "100.0 * $3 / $2"
 w = 2.5
-plottitle = sprintf("46-qubit XXZ circuit — PP garbage-collection share (%d samples per %s)", nsamples(datafile), blockvar(datafile))
+plottitle = xxz_title(datafile).sprintf(" — PP garbage-collection share (%d samples per %s)", nsamples(datafile), blockvar(datafile))
 load "plotting/hist_panels.plt"

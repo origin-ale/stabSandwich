@@ -33,7 +33,7 @@ set output plotdir."/CompTimes_prob_tm_graph.png"
 
 set linetype 3 lc rgb "dark-red"
 
-set title "46-qubit 23-layer XXZ circuit" font ",24"
+set title xxz_layers_title(fileof(word(mlist, 1))) font ",24"
 set logscale y
 set format y "%1g"
 set xlabel xlab(fileof(word(mlist, 1)))

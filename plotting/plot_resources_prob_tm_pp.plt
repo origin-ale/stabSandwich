@@ -30,7 +30,7 @@ set fit quiet nolog errorvariables
 # == Number of Pauli strings ============================================================
 set output plotdir."/Resources_prob_tm_NP_pp_graph.png"
 datafile = dir."/resources_prob_tm_NP_pp.txt"
-set title "46-qubit XXZ circuit — PP Pauli string number" font ",20"
+set title xxz_title(datafile)." — PP Pauli string number" font ",20"
 set ylabel "N. of Pauli strings" font ",16"
 set logscale y
 nb = nblocks(datafile)
@@ -39,7 +39,7 @@ plot for [i=0:nb-1] datafile index i using 1:2:3 with yerrorlines lc i+1 title b
 # == Mean Pauli weight ==================================================================
 set output plotdir."/Resources_prob_tm_PW_pp_graph.png"
 datafile = dir."/resources_prob_tm_PW_pp.txt"
-set title "46-qubit XXZ circuit — PP mean Pauli weight" font ",20"
+set title xxz_title(datafile)." — PP mean Pauli weight" font ",20"
 set ylabel "Mean avg. Pauli weight" font ",16"
 set logscale xy
 set yrange [.9:10]
@@ -96,7 +96,7 @@ plot for [i=0:nb-1] datafile index i using 1:2:3 with yerrorlines lc i+1 title f
 # == Mean |Pauli coefficient| ===========================================================
 set output plotdir."/Resources_prob_tm_PC_pp_graph.png"
 datafile = dir."/resources_prob_tm_PC_pp.txt"
-set title "46-qubit XXZ circuit — PP mean Pauli coeff." font ",20"
+set title xxz_title(datafile)." — PP mean Pauli coeff." font ",20"
 set ylabel "Mean avg. |Pauli coeff.|" font ",16"
 unset xrange
 unset yrange

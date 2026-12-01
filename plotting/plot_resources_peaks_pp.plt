@@ -23,7 +23,7 @@ set output plotdir."/Peaks_prob_tm_NP_pp_hist.png"
 set xlabel "log_{10}(peak n. of Pauli strings)"
 binexpr = "log10($2)"
 w = 0.25
-plottitle = sprintf("46-qubit XXZ circuit — PP peak Pauli string number (%d samples per %s)", nsamples(datafile), blockvar(datafile))
+plottitle = xxz_title(datafile).sprintf(" — PP peak Pauli string number (%d samples per %s)", nsamples(datafile), blockvar(datafile))
 load "plotting/hist_panels.plt"
 
 # == Mean Pauli weight ==================================================================
@@ -33,7 +33,7 @@ set output plotdir."/Peaks_prob_tm_PW_pp_hist.png"
 set xlabel "Peak avg. Pauli weight"
 binexpr = "$2"
 w = 0.5
-plottitle = sprintf("46-qubit XXZ circuit — PP peak mean Pauli weight (%d samples per %s)", nsamples(datafile), blockvar(datafile))
+plottitle = xxz_title(datafile).sprintf(" — PP peak mean Pauli weight (%d samples per %s)", nsamples(datafile), blockvar(datafile))
 load "plotting/hist_panels.plt"
 
 # == Mean |Pauli coefficient| ===========================================================
@@ -44,5 +44,5 @@ set output plotdir."/Peaks_prob_tm_PC_pp_hist.png"
 set xlabel "Peak avg. |Pauli coeff.|"
 binexpr = "$2"
 w = 1.0 / 47.0
-plottitle = sprintf("46-qubit XXZ circuit — PP peak mean |Pauli coeff.| (%d samples per %s)", nsamples(datafile), blockvar(datafile))
+plottitle = xxz_title(datafile).sprintf(" — PP peak mean |Pauli coeff.| (%d samples per %s)", nsamples(datafile), blockvar(datafile))
 load "plotting/hist_panels.plt"
