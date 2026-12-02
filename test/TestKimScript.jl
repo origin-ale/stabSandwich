@@ -55,6 +55,33 @@
 #      campspp_Pmax = 1, camps_χmax = 1, mps_χmax = 1 (an integer, so the script's own check
 #      refuses it, not the integer parsing). A refusal must exit nonzero, name the offending
 #      parameter on stderr, and leave `outdir` absent.
+#   6. `observable = :string` (spec item "Observable"; string-observable plan step 2), N = 8,
+#      t_max = 8, all four methods, the exact settings below, budgets that can't bind. Gated on
+#      `help` listing `observable`; recorded as broken until the script has it.
+#      - Dense check, εs = 0, 0.3: every full-file entry equals the dense ⟨P⟩ of its run, layer
+#        0 follows the t = 0 rule, the profile is the mean (NaN error for one sample) of the
+#        runs, layers_kim_<m>.txt has one row `r t_max 0` per run, the summary tables have the
+#        7 statistics over the runs, and the headers and labels are the spec's. Cases:
+#        (a) the defaults, Z1 Z4 (and `sites` at its default 1:N, so R = 1, not |sites|);
+#        (b) `obs_paulis=X,Z,Y obs_sites=5,3,2`. Not the plan's two-site X5 Z2: with uniform
+#            ε every two-site string is symmetric under swapping its sites (checked below for
+#            X5 Z2), so no two-site case can catch a letter/site mix-up. With these three
+#            sites every other assignment of the letters differs by ≥ 0.08 at ε = 0.3;
+#        (b′) (b) written as `obs_paulis=Y,X,Z obs_sites=2,5,3`: the same full-file values,
+#            label `Y2 X5 Z3`;
+#        (c) `obs_paulis=Y obs_sites=1,…,8`, the broadcast global parity (≠ Y1 alone).
+#      - `:random`, samples = 2, εs = 0.1, 0.3, P of (b): u in eps_kim.txt as in `:z`
+#        (2 .* rand(MersenneTwister(hash((rng_seed + i, ε))), N) .- 1), per-run values equal
+#        the dense ⟨P⟩ with ε_j = ε·u_j of sample r = i, the profile is mean and std. err.
+#      - The parameter line of every file lists `observable`, `obs_sites` and `obs_paulis`,
+#        also under `:z`, where the runs, profile and full headers are pinned to their text
+#        before this change (the spec: unchanged).
+#      - Default outdir (no `outdir` argument, run in a temporary working directory):
+#        output/Comptime_kim_string under `:string`, output/Comptime_kim under `:z`.
+#      - `:z` with N = 3 and the default obs_sites ([1, 1]) is not refused.
+#      - Refused before any output, naming the parameter: observable = x; under `:string`:
+#        obs_sites empty, repeated, 0 or N + 1; obs_paulis with I, lower case, or of length 3
+#        for two sites; N = 3 with the default obs_sites; and `sites=0,2` (still validated).
 #
 # Exact regime (§6, 1e-10), runs 1–2: N = 6; campspp_χ = 4, so CAMPS-PP switches to PP
 # mid-circuit; mps_thl = 1e-15; pp_thl = campspp_thl = 1e-14 (they must be > 0: PP takes the
@@ -113,9 +140,12 @@ include(joinpath(ROOT, "CampsPP", "test", "KimSpec.jl"))
 # dimensions; PP string counts of the random run).
 using CampsPP, ITensors, ITensorMPS
 
-"Run `script` in SCRIPT_DIR with `args` in a child process; returns (exit code, stdout, stderr)."
-function run_script(script, args...; threads = 1)
-  cmd = `$(Base.julia_cmd()) --project=$ROOT --startup-file=no -t $threads $(joinpath(SCRIPT_DIR, script)) $args`
+"""
+Run `script` in SCRIPT_DIR with `args` in a child process, in the working directory `dir`;
+returns (exit code, stdout, stderr).
+"""
+function run_script(script, args...; threads = 1, dir = pwd())
+  cmd = Cmd(`$(Base.julia_cmd()) --project=$ROOT --startup-file=no -t $threads $(joinpath(SCRIPT_DIR, script)) $args`; dir)
   obuf, ebuf = IOBuffer(), IOBuffer()
   proc = run(pipeline(ignorestatus(cmd); stdout = obuf, stderr = ebuf))
   return proc.exitcode, String(take!(obuf)), String(take!(ebuf))
@@ -347,6 +377,163 @@ function check_run(dir; methods, εs, sites, samples, dense, stops, dense_method
   return r, read_stops
 end
 
+# -- Pauli-string observable (`observable = :string`) ---------------------------------------
+
+const STR_N, STR_TMAX = 8, 8
+const STR_εS = [0.0, 0.3]
+const STR_RANDOM_εS = [0.1, 0.3]
+const STR_A = ([:Z, :Z], [1, STR_N ÷ 2])     # the defaults: Z1 Z4
+const STR_B = ([:X, :Z, :Y], [5, 3, 2])      # not sorted, distinct letters
+const STR_B2 = ([:Y, :X, :Z], [2, 5, 3])     # the (σ_k, s_k) pairs of STR_B in another order
+const STR_C = ([:Y], collect(1:STR_N))       # broadcast: the global parity ∏_j Y_j
+const PERMS3 = [[1, 2, 3], [1, 3, 2], [2, 1, 3], [2, 3, 1], [3, 1, 2], [3, 2, 1]]
+
+"§2 observable: the Paulis, a single entry applying to every site."
+spec_paulis(paulis, sites) = length(paulis) == 1 ? fill(only(paulis), length(sites)) : collect(paulis)
+
+"§2 label of P: `<σ_k><s_k>` in the given order, joined by single spaces."
+spec_label(paulis, sites) = join(["$p$s" for (p, s) in zip(spec_paulis(paulis, sites), sites)], " ")
+
+"P as an N-character string over IXYZ (character j = qubit j), for the dense reference."
+function spec_pstring(N, paulis, sites)
+  c = fill('I', N)
+  for (p, s) in zip(spec_paulis(paulis, sites), sites)
+    c[s] = only(string(p))
+  end
+  return String(c)
+end
+
+"§2 consequence at t = 0: 0 if some σ_k is X or Y, else ∏_k s(s_k), s(j) = +1 (odd j), −1 (even j)."
+spec_t0(paulis, sites) = any(in((:X, :Y)), spec_paulis(paulis, sites)) ? 0.0 :
+  prod(isodd(s) ? 1.0 : -1.0 for s in sites)
+
+"Dense ⟨P⟩ (P an IXYZ string) at t = 0 and after each of t spec layers; ε a number or a vector."
+function kim_dense_string(ε, t, N, pstring)
+  g, ϕ = kim_spec_circuit(ε, t, N)
+  L = kim_spec_L(N)
+  ψ = DR.basis_state(N, kim_neel(N))
+  out = [DR.expect(ψ, pstring)]
+  for (k, (P, φ)) in enumerate(zip(g, ϕ))
+    DR.rotate!(ψ, P, φ)
+    k % L == 0 && push!(out, DR.expect(ψ, pstring))
+  end
+  return out
+end
+
+"Some comment line of `path` ends with the header text `hdr` (initialize_output writes `# Cycle <hdr>`)."
+has_header(path, hdr) = path !== nothing && isfile(path) &&
+  any(l -> startswith(l, '#') && endswith(rstrip(l), hdr), readlines(path))
+
+"The `key=value` fields of the first line of `path` (the parameter line)."
+param_fields(path) = isfile(path) ? Dict(String(kv[1]) => String(kv[2]) for kv in
+  (split(f, "="; limit = 2) for f in split(first(readlines(path))) if occursin('=', f))) : Dict{String, String}()
+
+"""
+The parameter line of every .txt file in `dir` (logs excluded) lists `observable` = `obs`,
+`obs_sites` = `sites` and `obs_paulis` = one of `paulis_ok`.
+"""
+function lists_obs_params(dir, obs, sites, paulis_ok)
+  files = filter(f -> endswith(f, ".txt") && !endswith(f, "_log.txt"), readdir(dir))
+  return !isempty(files) && all(begin
+      p = param_fields(joinpath(dir, f))
+      get(p, "observable", "") == obs && get(p, "obs_sites", "") == join(sites, ',') &&
+        get(p, "obs_paulis", "") in paulis_ok
+    end for f in files)
+end
+
+"""
+Checks on the output directory `dir` of an `observable = :string` run with budgets that can't
+bind: labels, parameter lines, runs table (rows `r i`, r = i), headers with the label of
+(paulis, sites), stop layers (every run on the cap), per-run ⟨P⟩ against `dense(i, ε)`
+(t_max + 1 values), the t = 0 rule, profile means and errors, summary tables. A Dict of
+named Bools.
+"""
+function check_string_run(dir; methods, εs, samples, paulis, sites, dense, tmax = STR_TMAX)
+  r = Dict{String, Bool}()
+  εstr = string.(εs)
+  label = spec_label(paulis, sites)
+  t0 = spec_t0(paulis, sites)
+
+  files = filter(f -> endswith(f, ".txt") && !endswith(f, "_log.txt"), readdir(dir))
+  labels = [l for f in files for l in label_lines(joinpath(dir, f))]
+  r["every label is # ε = <ε> (no μ)"] = !isempty(labels) && all(occursin(LABEL_RE, l) for l in labels)
+  r["blocks in εs order"] = all(begin
+      bs = [b[1] for b in eps_blocks(joinpath(dir, f))]
+      isempty(bs) || bs == εstr
+    end for f in files)
+  r["parameter line of every file lists observable, obs_sites, obs_paulis"] = lists_obs_params(dir,
+    "string", sites, (join(paulis, ','), join(spec_paulis(paulis, sites), ',')))
+
+  runs = joinpath(dir, "runs_kim.txt")
+  r["runs_kim.txt header [run, sample, observable P = $label]"] =
+    has_header(runs, "[run, sample, observable P = $label]")
+  r["runs_kim.txt rows r i, r = i"] = isfile(runs) &&
+    [parse.(Int, f) for f in datarows(readlines(runs))] == [[i, i] for i in 1:samples]
+
+  ls_of = Dict{Tuple{String, Float64}, Vector{Float64}}()
+  for m in methods
+    lb = block_rows(joinpath(dir, "layers_kim_$m.txt"))
+    r["$m: layers_kim_$m.txt, one row r t_max 0 per run"] = [b[1] for b in lb] == εstr &&
+      all(rows == [[k, tmax, 0] for k in 1:samples] for (_, rows) in lb)
+    for ((_, rows), ε) in zip(lb, εs)
+      ls_of[(m, ε)] = [row[2] for row in rows]
+    end
+
+    full = onefile(dir, Regex("^evs_kim_$(m)_[^_]+_full\\.txt\$"))
+    prof = onefile(dir, Regex("^evs_kim_$(m)_[^_]+\\.txt\$"))
+    r["$m: one full file, one profile file"] = full !== nothing && prof !== nothing
+    (full === nothing || prof === nothing) && continue
+    r["$m: full-file header"] = has_header(full,
+      "[layer, ⟨P⟩ (P = $label); one block per run (# sample r), one set per ε]")
+    r["$m: profile header"] = has_header(prof,
+      "[layer, mean ⟨P⟩, std. err., over the runs that recorded the layer, P = $label; one block per ε]")
+
+    fr = full_runs(full)
+    r["$m: full file parses, one block per ε, every run"] = fr !== nothing &&
+      [b[1] for b in fr] == εstr && all(length(b[2]) == samples for b in fr)
+    r["$m: full file parses, one block per ε, every run"] || continue
+    r["$m: each run recorded at layers 0 … t_max"] = all(layers == 0:tmax for (_, rs) in fr for (_, layers, _) in rs)
+    # What ran: run r is sample i = r; its values are the dense ⟨P⟩ of that sample
+    errs = [maxabsdiff(vals, dense(rr, ε)) for ((_, rs), ε) in zip(fr, εs) for (rr, _, vals) in rs]
+    ok = maximum(errs; init = Inf) <= ATOL
+    ok || println("  $m: max |⟨P⟩ − dense| = ", maximum(errs; init = -1.0))
+    r["$m: per-run ⟨P⟩ = dense for the run's (sample, ε)"] = ok
+    r["$m: layer 0 follows the t = 0 rule ($t0)"] =
+      all(!isempty(vals) && abs(vals[1] - t0) <= ATOL for (_, rs) in fr for (_, _, vals) in rs)
+
+    # Profile: rows `l mean err` up to t_max, over the runs (all of them recorded every layer)
+    pb = block_rows(prof)
+    r["$m: profile = mean, std. err. over the runs"] = [b[1] for b in pb] == εstr && all(begin
+        length(rows) == tmax + 1 && all(begin
+            row = rows[l + 1]
+            xs = [vals[l + 1] for (_, _, vals) in rs]
+            length(row) == 3 && row[1] == l &&
+              same(row[2:3], [mean(xs), length(xs) < 2 ? NaN : std(xs) / sqrt(length(xs))])
+          end for l in 0:tmax)
+      end for ((_, rows), (_, rs)) in zip(pb, fr))
+  end
+
+  # Summary tables over the runs of each (method, ε)
+  times = Dict(m => Dict(parse(Float64, ε) => rows for (ε, rows) in
+                         block_rows(joinpath(dir, "comptime_full_kim_$m.txt"))) for m in methods)
+  r["comptime_full_kim_<m>.txt: every run, r time gctime"] = all(
+    haskey(times[m], ε) && [Int(row[1]) for row in times[m][ε]] == 1:samples &&
+    all(length(row) == 3 for row in times[m][ε]) for m in methods, ε in εs)
+  for (f, stat) in (("comptime_kim.txt", (m, ε) -> [row[2] for row in times[m][ε]]),
+                    ("gctime_kim.txt", (m, ε) -> [row[3] for row in times[m][ε]]),
+                    ("layers_kim.txt", (m, ε) -> ls_of[(m, ε)]))
+    rows = isfile(joinpath(dir, f)) ? [parse.(Float64, row) for row in datarows(readlines(joinpath(dir, f)))] : []
+    shape = [row[1] for row in rows] == εs && all(length(row) == 1 + 7 * length(methods) for row in rows)
+    r["$f: x column is ε, 1 + 7·$(length(methods)) fields"] = shape
+    shape && r["comptime_full_kim_<m>.txt: every run, r time gctime"] &&
+      all(haskey(ls_of, (m, ε)) for m in methods, ε in εs) || continue
+    r["$f: per method, the 7 statistics over every run"] = all(
+      same(row[1 + 7 * (k - 1) .+ (1:7)], summary7(stat(m, ε)))
+      for (row, ε) in zip(rows, εs) for (k, m) in enumerate(methods))
+  end
+  return r
+end
+
 "Run `@test` on each named check, printing the names of the failing ones."
 function test_checks(r)
   for (name, ok) in sort(collect(r))
@@ -415,6 +602,69 @@ end
   @test all(maxabsdiff(prof(i, 0.3), prof(i, 0.3; uε = 0.1)) > 1e-3 for i in 1:2)
   @test all(maxabsdiff(prof(i, ε)[:, col(2)], prof(i, ε)[:, col(4)]) > 1e-3 for i in 1:2, ε in RANDOM_εS)
   @test all(maxabsdiff(prof(i, ε)[:, col(5)], prof(i, ε)[:, col(2)]) > 1e-3 for i in 1:2, ε in RANDOM_εS)
+end
+
+@testset "references of the string runs (no script needed)" begin
+  N, t = STR_N, STR_TMAX
+  dstr(ps, ss; ε = 0.3) = kim_dense_string(ε, t, N, spec_pstring(N, ps, ss))
+  # The string reference equals the ⟨Z_j⟩ reference on one-site Z strings; negative: another site
+  p = kim_dense_profile(0.3, t, N)
+  @test all(maxabsdiff(dstr([:Z], [j]), p[:, j]) <= 1e-12 for j in 1:N)
+  @test maxabsdiff(dstr([:Z], [1]), p[:, 2]) > 0.05
+  # Labels and strings, in the given order, with the broadcast
+  @test spec_label(STR_B...) == "X5 Z3 Y2"
+  @test spec_label(STR_B2...) == "Y2 X5 Z3"
+  @test spec_label(STR_A...) == "Z1 Z4"
+  @test spec_label([:Y], 1:3) == "Y1 Y2 Y3"
+  @test spec_pstring(N, STR_B...) == "IYZIXIII" == spec_pstring(N, STR_B2...)
+  @test spec_pstring(N, STR_C...) == "Y"^N
+  # The t = 0 rule against the dense Néel state, with both signs and with X/Y present
+  for (ps, ss, want) in [([:Z, :Z], [1, 4], -1.0), ([:Z, :Z], [2, 4], 1.0), ([:Z, :Z], [1, 3], 1.0),
+                         ([:Z], [2], -1.0), ([:Z, :Z, :Z], [1, 2, 4], 1.0), (STR_B..., 0.0),
+                         (STR_C..., 0.0), ([:Z, :X], [1, 2], 0.0)]
+    @test spec_t0(ps, ss) == want
+    @test isapprox(only(kim_dense_string(0.3, 0, N, spec_pstring(N, ps, ss))), want; atol = 1e-14)
+  end
+
+  # Premises of the script runs (ε = 0.3, uniform):
+  # (a) Z1 Z4 is nonzero within t_max (from t = ⌊(N − 3 + 1)/2⌋ + 1 = 4), so the check is not
+  #     only of zeros
+  a = dstr(STR_A...)
+  @test maximum(abs, a[2:end]) > 0.05
+  # (b) every other assignment of the letters to the sites gives other values (a letter/site
+  #     mix-up, e.g. sorting obs_sites but not obs_paulis, fails) ...
+  b = dstr(STR_B...)
+  @test maximum(abs, b[2:end]) > 0.05
+  @test all(maxabsdiff(b, dstr(STR_B[1][q], STR_B[2])) > 0.05 for q in PERMS3[2:end])
+  @test maxabsdiff(b, dstr(STR_B[1], sort(STR_B[2]))) > 0.05
+  # ... which no two-site string could show: with uniform ε, swapping the two sites leaves
+  #     the values unchanged (why (b) has three sites, not the plan's X5 Z2)
+  @test maxabsdiff(dstr([:X, :Z], [5, 2]), dstr([:X, :Z], [2, 5])) <= 1e-12
+  # (c) the broadcast parity differs from Y on site 1 only (a dropped broadcast), and from 0
+  c = dstr(STR_C...)
+  @test maximum(abs, c[2:end]) > 0.05
+  @test maxabsdiff(c, dstr([:Y], [1])) > 0.05
+  # Shift by 2 (spec consequence, uniform ε, even N): the same values; shift by 1 does not
+  # preserve the Néel state, and gives other values (negative check)
+  shifted(k) = mod1.(STR_B[2] .+ k, N)
+  @test maxabsdiff(b, dstr(STR_B[1], shifted(2))) <= 1e-12
+  @test maxabsdiff(b, dstr(STR_B[1], shifted(1))) > 1e-3
+  # ε = 0 is Clifford: values in {−1, 0, 1}, and not all 0 after t = 0 for (a) and (c)
+  for (ps, ss) in (STR_A, STR_B, STR_C)
+    v = dstr(ps, ss; ε = 0.0)
+    @test all(x -> any(isapprox(x, y; atol = 1e-12) for y in (-1, 0, 1)), v)
+  end
+  @test maximum(abs, dstr(STR_A...; ε = 0.0)[2:end]) ≈ 1
+  @test maximum(abs, dstr(STR_C...; ε = 0.0)[2:end]) ≈ 1
+
+  # Random run, P of (b): another sample's u, or the other ε's u, gives other values, and so
+  # does a letter/site mix-up
+  rnd(i, ε; uε = ε, ss = STR_B[2], ps = STR_B[1]) =
+    kim_dense_string(ε .* spec_u(i, uε, N), t, N, spec_pstring(N, ps, ss))
+  @test all(maxabsdiff(rnd(1, ε), rnd(2, ε)) > 1e-3 for ε in STR_RANDOM_εS)
+  @test all(maxabsdiff(rnd(i, 0.3), rnd(i, 0.3; uε = 0.1)) > 1e-3 for i in 1:2)
+  @test all(maxabsdiff(rnd(i, ε), rnd(i, ε; ss = sort(STR_B[2]))) > 1e-3 for i in 1:2, ε in STR_RANDOM_εS)
+  @test all(maximum(abs, rnd(i, ε)[2:end]) > 1e-3 for i in 1:2, ε in STR_RANDOM_εS)
 end
 
 if get(ENV, "STABSANDWICH_SLOW", "") != ""
@@ -683,6 +933,160 @@ if get(ENV, "STABSANDWICH_SLOW", "") != ""
       test_refused(joinpath(dir, "refused_$k"), pattern, "N=$N",
                    (any(startswith("t_max="), args) ? () : ("t_max=2",))..., args...)
     end
+  end
+end
+end
+
+# -- 6. observable = :string (string-observable plan step 2) ------------------------------------
+
+# Refusals: (name, pattern naming the parameter, arguments; N = 8 unless given)
+const STRING_REFUSALS = [
+  ("observable = x", r"observable", ["observable=x"]),
+  ("obs_sites empty", r"obs_sites", ["observable=string", "obs_sites="]),
+  ("obs_sites repeated", r"obs_sites", ["observable=string", "obs_sites=2,2"]),
+  ("obs_sites 0", r"obs_sites", ["observable=string", "obs_sites=0,2"]),
+  ("obs_sites N + 1", r"obs_sites", ["observable=string", "obs_sites=1,$(STR_N + 1)"]),
+  ("obs_paulis with I", r"obs_paulis", ["observable=string", "obs_paulis=I,Z"]),
+  ("obs_paulis lower case", r"obs_paulis", ["observable=string", "obs_paulis=z,z"]),
+  ("obs_paulis of length 3, two sites", r"obs_paulis", ["observable=string", "obs_paulis=Z,Z,Z"]),
+  ("N = 3, default obs_sites [1, 1]", r"obs_sites", ["N=3", "observable=string"]),
+  ("sites still validated", r"(?<!obs_)sites", ["observable=string", "sites=0,2"])]
+
+const STRING_TESTSETS = ["6a. Z1 Z4 (defaults)", "6b. X5 Z3 Y2", "6b′. reordered pairs",
+  "6c. broadcast Y parity", "6d. random ε", "6e. :z parameter line and headers",
+  "6f. default outdir", "6g. :z with N = 3 not refused",
+  ["6h. refused before any output: $(c[1])" for c in STRING_REFUSALS]...]
+
+if get(ENV, "STABSANDWICH_SLOW", "") != ""
+@testset "Comptime_kim.jl, observable = :string" begin
+  N, tmax = STR_N, STR_TMAX
+  # Gate (step 4 removes it): the script lists `observable` under `help`
+  hcode, hout, _ = run_script(SCRIPT, "help")
+  if !(hcode == 0 && occursin(r"^\s*observable\s*="m, hout))
+    @info "Comptime_kim.jl has no `observable` parameter yet: $(length(STRING_TESTSETS)) string-observable testsets recorded as broken"
+    for name in STRING_TESTSETS
+      @testset "$name" begin
+        @test_broken false
+      end
+    end
+  else
+  mktempdir() do dir
+    common = ["N=$N", "t_max=$tmax", "methods=$(join(METHODS_ALL, ','))", "observable=string",
+      "campspp_χ=4", EXACT..., HUGE...]
+    obs_args(ps, ss) = ["obs_paulis=$(join(ps, ','))", "obs_sites=$(join(ss, ','))"]
+    udense(ps, ss) = Dict(ε => kim_dense_string(ε, tmax, N, spec_pstring(N, ps, ss)) for ε in STR_εS)
+    outs = Dict{String, String}()
+
+    for (k, (name, (ps, ss), args)) in enumerate([
+        ("6a. Z1 Z4 (defaults)", STR_A, String[]),
+        ("6b. X5 Z3 Y2", STR_B, obs_args(STR_B...)),
+        ("6b′. reordered pairs", STR_B2, obs_args(STR_B2...)),
+        ("6c. broadcast Y parity", STR_C, ["obs_paulis=Y", "obs_sites=$(join(STR_C[2], ','))"])])
+      @testset "$name" begin
+        out = joinpath(dir, "string_$k")
+        outs[name] = out
+        code, stdout_, err = run_script(SCRIPT, common..., "εs=$(join(STR_εS, ','))", args..., "outdir=$out")
+        @test code == 0
+        if code == 0
+          d = udense(ps, ss)
+          test_checks(check_string_run(out; methods = METHODS_ALL, εs = STR_εS, samples = 1,
+            paulis = ps, sites = ss, dense = (i, ε) -> d[ε]))
+          @test !isfile(joinpath(out, "eps_kim.txt"))       # :random only
+          if name == "6b′. reordered pairs"
+            # The same values as (b), run by run (spec: listing the pairs in another order)
+            same_full = all(begin
+                f1 = onefile(outs["6b. X5 Z3 Y2"], Regex("^evs_kim_$(m)_[^_]+_full\\.txt\$"))
+                f2 = onefile(out, Regex("^evs_kim_$(m)_[^_]+_full\\.txt\$"))
+                r1, r2 = f1 === nothing ? nothing : full_runs(f1), f2 === nothing ? nothing : full_runs(f2)
+                r1 !== nothing && r2 !== nothing && length(r1) == length(r2) &&
+                  all(b1[1] == b2[1] && length(b1[2]) == length(b2[2]) &&
+                      all(x[2] == y[2] && maxabsdiff(x[3], y[3]) <= 1e-12 for (x, y) in zip(b1[2], b2[2]))
+                      for (b1, b2) in zip(r1, r2))
+              end for m in METHODS_ALL)
+            @test same_full
+          end
+        else
+          @info "Comptime_kim.jl ($name) failed" stdout_ err
+        end
+      end
+    end
+
+    @testset "6d. random ε" begin
+      εs, samples = STR_RANDOM_εS, 2
+      ps, ss = STR_B
+      P = spec_pstring(N, ps, ss)
+      rd = Dict((i, ε) => kim_dense_string(ε .* spec_u(i, ε, N), tmax, N, P) for i in 1:samples, ε in εs)
+      out = joinpath(dir, "string_random")
+      code, stdout_, err = run_script(SCRIPT, common..., "eps_mode=random", "samples=$samples",
+        "εs=$(join(εs, ','))", obs_args(ps, ss)..., "outdir=$out")
+      @test code == 0
+      if code == 0
+        checks = check_string_run(out; methods = METHODS_ALL, εs, samples, paulis = ps, sites = ss,
+          dense = (i, ε) -> rd[(i, ε)])
+        table = isfile(joinpath(out, "eps_kim.txt")) ? eps_table(out, N) : []
+        checks["eps_kim.txt: one block per ε, u for each sample"] =
+          [b[1] for b in table] == string.(εs) &&
+          all(length(us) == samples && all(!isnothing, us) for (_, us) in table)
+        checks["eps_kim.txt: u as under :z (same seed formula)"] =
+          checks["eps_kim.txt: one block per ε, u for each sample"] &&
+          all(maxabsdiff(us[i], spec_u(i, ε, N)) <= 1e-15 for ((_, us), ε) in zip(table, εs) for i in 1:samples)
+        test_checks(checks)
+      else
+        @info "Comptime_kim.jl (string, random) failed" stdout_ err
+      end
+    end
+
+    @testset "6e. :z parameter line and headers" begin
+      # Under :z the headers are those before the observable switch (text of Comptime_kim.jl
+      # at d113c08; the spec: unchanged); the parameter line lists the observable parameters
+      out = joinpath(dir, "z_params")
+      code, stdout_, err = run_script(SCRIPT, "N=$N", "t_max=2", "methods=pp", "εs=0.3",
+        "sites=1,4", "pp_thl=1e-14", "outdir=$out")
+      @test code == 0
+      if code == 0
+        checks = Dict{String, Bool}()
+        checks["parameter line of every file lists observable=z, obs_sites=1,4, obs_paulis=Z,Z"] =
+          lists_obs_params(out, "z", [1, N ÷ 2], ("Z,Z",))
+        checks["runs_kim.txt header unchanged"] =
+          has_header(joinpath(out, "runs_kim.txt"), "[run, sample, site j]")
+        checks["profile header unchanged"] = has_header(onefile(out, r"^evs_kim_pp_[^_]+\.txt$"),
+          "[layer, then per site in sites order (1,4): mean ⟨Z_j⟩, std. err., over the runs that recorded the layer; one block per ε]")
+        checks["full-file header unchanged"] = has_header(onefile(out, r"^evs_kim_pp_[^_]+_full\.txt$"),
+          "[layer, ⟨Z_j⟩; one block per run (# sample r), one set per ε]")
+        test_checks(checks)
+      else
+        @info "Comptime_kim.jl (:z parameters) failed" stdout_ err
+      end
+    end
+
+    @testset "6f. default outdir" begin
+      # No outdir argument: the script writes relative to its working directory
+      for (obs, want, other) in (("string", "Comptime_kim_string", "Comptime_kim"),
+                                 ("z", "Comptime_kim", "Comptime_kim_string"))
+        wd = mktempdir(dir)
+        code, stdout_, err = run_script(SCRIPT, "N=4", "t_max=1", "methods=pp", "εs=0.1", "sites=1",
+          "observable=$obs"; dir = wd)
+        ok = code == 0 && isfile(joinpath(wd, "output", want, "runs_kim.txt")) &&
+          !ispath(joinpath(wd, "output", other))
+        ok || @info "default outdir, observable = $obs" code readdir(wd) stdout_ err
+        @test ok
+      end
+    end
+
+    @testset "6g. :z with N = 3 not refused" begin
+      out = joinpath(dir, "z_N3")
+      code, stdout_, err = run_script(SCRIPT, "N=3", "t_max=1", "methods=pp", "εs=0.1", "sites=1",
+        "outdir=$out")
+      ok = code == 0 && isfile(joinpath(out, "layers_kim_pp.txt"))
+      ok || @info "Comptime_kim.jl (:z, N = 3) failed" stdout_ err
+      @test ok
+    end
+
+    @testset "6h. refused before any output: $name" for (k, (name, pattern, args)) in enumerate(STRING_REFUSALS)
+      Nargs = any(startswith("N="), args) ? String[] : ["N=$N"]
+      test_refused(joinpath(dir, "refused_string_$k"), pattern, Nargs..., "t_max=2", args...)
+    end
+  end
   end
 end
 end
