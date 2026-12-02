@@ -56,8 +56,7 @@
 #      refuses it, not the integer parsing). A refusal must exit nonzero, name the offending
 #      parameter on stderr, and leave `outdir` absent.
 #   6. `observable = :string` (spec item "Observable"; string-observable plan step 2), N = 8,
-#      t_max = 8, all four methods, the exact settings below, budgets that can't bind. Gated on
-#      `help` listing `observable`; recorded as broken until the script has it.
+#      t_max = 8, all four methods, the exact settings below, budgets that can't bind.
 #      - Dense check, εs = 0, 0.3: every full-file entry equals the dense ⟨P⟩ of its run, layer
 #        0 follows the t = 0 rule, the profile is the mean (NaN error for one sample) of the
 #        runs, layers_kim_<m>.txt has one row `r t_max 0` per run, the summary tables have the
@@ -495,7 +494,7 @@ function check_string_run(dir; methods, εs, samples, paulis, sites, dense, tmax
     r["$m: each run recorded at layers 0 … t_max"] = all(layers == 0:tmax for (_, rs) in fr for (_, layers, _) in rs)
     # What ran: run r is sample i = r; its values are the dense ⟨P⟩ of that sample
     errs = [maxabsdiff(vals, dense(rr, ε)) for ((_, rs), ε) in zip(fr, εs) for (rr, _, vals) in rs]
-    ok = maximum(errs; init = Inf) <= ATOL
+    ok = !isempty(errs) && maximum(errs) <= ATOL
     ok || println("  $m: max |⟨P⟩ − dense| = ", maximum(errs; init = -1.0))
     r["$m: per-run ⟨P⟩ = dense for the run's (sample, ε)"] = ok
     r["$m: layer 0 follows the t = 0 rule ($t0)"] =
@@ -952,24 +951,9 @@ const STRING_REFUSALS = [
   ("N = 3, default obs_sites [1, 1]", r"obs_sites", ["N=3", "observable=string"]),
   ("sites still validated", r"(?<!obs_)sites", ["observable=string", "sites=0,2"])]
 
-const STRING_TESTSETS = ["6a. Z1 Z4 (defaults)", "6b. X5 Z3 Y2", "6b′. reordered pairs",
-  "6c. broadcast Y parity", "6d. random ε", "6e. :z parameter line and headers",
-  "6f. default outdir", "6g. :z with N = 3 not refused",
-  ["6h. refused before any output: $(c[1])" for c in STRING_REFUSALS]...]
-
 if get(ENV, "STABSANDWICH_SLOW", "") != ""
 @testset "Comptime_kim.jl, observable = :string" begin
   N, tmax = STR_N, STR_TMAX
-  # Gate (step 4 removes it): the script lists `observable` under `help`
-  hcode, hout, _ = run_script(SCRIPT, "help")
-  if !(hcode == 0 && occursin(r"^\s*observable\s*="m, hout))
-    @info "Comptime_kim.jl has no `observable` parameter yet: $(length(STRING_TESTSETS)) string-observable testsets recorded as broken"
-    for name in STRING_TESTSETS
-      @testset "$name" begin
-        @test_broken false
-      end
-    end
-  else
   mktempdir() do dir
     common = ["N=$N", "t_max=$tmax", "methods=$(join(METHODS_ALL, ','))", "observable=string",
       "campspp_χ=4", EXACT..., HUGE...]
@@ -1086,7 +1070,6 @@ if get(ENV, "STABSANDWICH_SLOW", "") != ""
       Nargs = any(startswith("N="), args) ? String[] : ["N=$N"]
       test_refused(joinpath(dir, "refused_string_$k"), pattern, Nargs..., "t_max=2", args...)
     end
-  end
   end
 end
 end
