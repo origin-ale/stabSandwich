@@ -39,7 +39,7 @@ params = @parameters begin
   sites = collect(1:N)
   # Observable: :z (⟨Z_j⟩ for each j in sites) or :string (one Pauli string P)
   observable = :z
-  obs_sites = [1, N ÷ 2] # used with :string; one Pauli, or one per site
+  obs_sites = [1, N ÷ 2+1] # used with :string; one Pauli, or one per site
   obs_paulis = [:Z, :Z] # used with :string; one Pauli, or one per site
   # :uniform: ε_j = ε on every qubit (needs samples = 1). :random: sample i draws, at each
   # ε, u ∈ [−1, 1]^N from seed hash((rng_seed + i, ε)) and uses ε_j = ε·u_j (u independent
@@ -61,7 +61,7 @@ params = @parameters begin
 
   # MPS
   mps_thl = 1e-7 # MPS SVD truncation threshold
-  mps_χmax = 256 # Budget: stop once the bond dimension is ≥ this
+  mps_χmax = 512 # Budget: stop once the bond dimension is ≥ this
 
   # Pauli propagation
   pp_thl = 1e-10 # Threshold for truncation during PP (> 0)
