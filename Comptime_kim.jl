@@ -11,9 +11,12 @@ using Random: MersenneTwister
 using .ScriptSetup
 
 # Method comparison on the self-dual kicked Ising model (KIM) near its Clifford point, with
-# periodic boundaries, from the Néel state (test/CONVENTIONS.md §2 "Kicked Ising"). A run is
-# one (sample, site j): ⟨Z_j⟩ at t = 0 and after every layer, until the method reaches its
-# budget (checked at layer ends) or the cap t_max.
+# periodic boundaries, from the Néel state (test/CONVENTIONS.md §2 "Kicked Ising"). With
+# observable = :z (default) a run is one (sample, site j): ⟨Z_j⟩ at t = 0 and after every
+# layer, until the method reaches its budget (checked at layer ends) or the cap t_max. With
+# observable = :string a run is one sample, and the observable is the single Pauli string
+# P = ∏_k σ_k on sites s_k (obs_paulis, obs_sites; default Z_1 Z_{N÷2}), e.g.
+#   julia --project=. Comptime_kim.jl observable=string obs_paulis=Y obs_sites=1,2,3,4 N=4
 
 # == Parameters ===============================================================
 # Override from the command line as key=value (`help` lists them); lists are
@@ -31,8 +34,13 @@ params = @parameters begin
 
   # Deviations ε from the Clifford point of the Z field, strictly increasing
   εs = [0.0, 0.01, 0.02, 0.05, 0.1, 0.2]
-  # Sites j whose ⟨Z_j⟩ is recorded, one run each
+  # Sites j whose ⟨Z_j⟩ is recorded, one run each (observable = :z; validated but unused
+  # with :string)
   sites = collect(1:N)
+  # Observable: :z (⟨Z_j⟩ for each j in sites) or :string (one Pauli string P)
+  observable = :z
+  obs_sites = [1, N ÷ 2] # used with :string; one Pauli, or one per site
+  obs_paulis = [:Z, :Z] # used with :string; one Pauli, or one per site
   # :uniform: ε_j = ε on every qubit (needs samples = 1). :random: sample i draws, at each
   # ε, u ∈ [−1, 1]^N from seed hash((rng_seed + i, ε)) and uses ε_j = ε·u_j (u independent
   # across ε, shared across methods and sites; sample 0 is the untimed warm-up)
@@ -62,7 +70,7 @@ params = @parameters begin
   # BLAS and Strided threads; runs go one after another (see Comptime_prob_tm.jl)
   blas_threads = 1
 
-  outdir = "output/Comptime_kim"
+  outdir = observable == :string ? "output/Comptime_kim_string" : "output/Comptime_kim"
 end
 
 # == Validation (before any output) ===========================================
@@ -83,6 +91,17 @@ issorted(εs; lt = <=) || error("εs must be strictly increasing: $εs")
 isempty(sites) && error("No sites given")
 allunique(sites) || error("Repeated site(s) in sites = $sites")
 all(in(1:N), sites) || error("sites must lie in 1:N = 1:$N, got $sites")
+observable in (:z, :string) ||
+  error("observable must be :z or :string, got :$observable")
+if observable == :string
+  isempty(obs_sites) && error("No obs_sites given (observable = :string)")
+  allunique(obs_sites) || error("Repeated site(s) in obs_sites = $obs_sites")
+  all(in(1:N), obs_sites) || error("obs_sites must lie in 1:N = 1:$N, got $obs_sites")
+  all(in((:X, :Y, :Z)), obs_paulis) ||
+    error("obs_paulis entries must be X, Y or Z (upper case), got $obs_paulis")
+  length(obs_paulis) in (1, length(obs_sites)) ||
+    error("obs_paulis must have 1 entry or one per site of obs_sites ($(length(obs_sites))), got $(length(obs_paulis))")
+end
 :campspp in methods && !(campspp_thl > 0) &&
   error("campspp_thl must be > 0 (PP takes the Clifford gates as generic rotations), got $campspp_thl")
 :pp in methods && !(pp_thl > 0) &&
@@ -124,12 +143,23 @@ evs_prefix = joinpath(outdir, "evs_kim_")
 logs = Dict(m => joinpath(outdir, "kim_N$(N)_$(m == :camps ? "campssrc" : m)_log.txt")
   for m in all_methods)
 
-# Runs, sample-major: run r = (i − 1)·|sites| + (position of j in sites)
-R = samples * length(sites)
-run_sample = [i for i in 1:samples for _ in sites]
-run_site = [j for _ in 1:samples for j in sites]
-initialize_output(runs_output, "[run, sample, site j]", param_info)
-save_columns(runs_output, collect(1:R), run_sample, run_site)
+# The single Pauli string P of observable = :string (a lone Pauli applies to every site)
+obs_paulis_full = length(obs_paulis) == 1 ? fill(only(obs_paulis), length(obs_sites)) : obs_paulis
+P_label = observable == :string ? join(string.(obs_paulis_full, obs_sites), " ") : ""
+
+# Columns: one per site j in `sites` (:z), or the single column of P (:string). Runs are
+# sample-major: run r = (i − 1)·|cols| + (position of the column in cols)
+cols = observable == :z ? sites : [:P]
+R = samples * length(cols)
+run_sample = [i for i in 1:samples for _ in cols]
+run_col = [c for _ in 1:samples for c in cols]
+if observable == :z
+  initialize_output(runs_output, "[run, sample, site j]", param_info)
+  save_columns(runs_output, collect(1:R), run_sample, run_col)
+else
+  initialize_output(runs_output, "[run, sample, observable P = $P_label]", param_info)
+  save_columns(runs_output, collect(1:R), run_sample)
+end
 
 eps_mode == :random && initialize_output(eps_output,
   "[sample i, u_1 … u_N (ε_j = ε·u_j); one block per ε]", param_info)
@@ -181,8 +211,13 @@ evs_full_outputs = Dict(m => evs_prefix * "$(m)_$(thl_exp(thl_methods[m]))_full.
 for m in methods
   initialize_output(times_full_outputs[m], "[run, time (s), GC time (s); one block per ε]", param_info)
   initialize_output(layers_full_outputs[m], "[run, stop layer l, s (1 = budget $(budget_names[m]) reached at l, 0 = stopped on the cap t_max); one block per ε]", param_info)
-  initialize_output(evs_outputs[m], "[layer, then per site in sites order ($(join(sites, ","))): mean ⟨Z_j⟩, std. err., over the runs that recorded the layer; one block per ε]", param_info)
-  initialize_output(evs_full_outputs[m], "[layer, ⟨Z_j⟩; one block per run (# sample r), one set per ε]", param_info)
+  if observable == :z
+    initialize_output(evs_outputs[m], "[layer, then per site in sites order ($(join(sites, ","))): mean ⟨Z_j⟩, std. err., over the runs that recorded the layer; one block per ε]", param_info)
+    initialize_output(evs_full_outputs[m], "[layer, ⟨Z_j⟩; one block per run (# sample r), one set per ε]", param_info)
+  else
+    initialize_output(evs_outputs[m], "[layer, mean ⟨P⟩, std. err., over the runs that recorded the layer, P = $P_label; one block per ε]", param_info)
+    initialize_output(evs_full_outputs[m], "[layer, ⟨P⟩ (P = $P_label); one block per run (# sample r), one set per ε]", param_info)
+  end
 end
 
 n_gates = last(kicked_ising_layerends(N, t_max))
@@ -202,6 +237,12 @@ sample_eps(i, ε) = eps_mode == :uniform ? fill(ε, N) : ε .* sample_u(i, ε)
 
 neel_ones = collect(2:2:N)
 
+"The PP sum with the single term 1.0·∏_k σ_k on sites s_k (`paulis` one per site)."
+string_obs(N, paulis, sites) = pp.PauliSum(N) + pp.PauliString(N, paulis, sites, 1.0)
+
+"The observable of column c: Z_c under :z, P under :string."
+column_obs(c) = observable == :z ? local_z(N, c) : string_obs(N, obs_paulis_full, obs_sites)
+
 function neel_mps()
   strs = fill("0", N)
   strs[neel_ones] .= "1"
@@ -209,9 +250,9 @@ function neel_mps()
 end
 
 """
-Profile block: per layer 0 … (deepest recorded), for each site in `sites` order, the mean of
-⟨Z_j⟩ and its standard error over the runs at site j that recorded the layer (NaN mean if
-none, NaN error below two).
+Profile block: per layer 0 … (deepest recorded), for each column in `cols` order (site j, or
+the string P), the mean of the observable and its standard error over the runs of that
+column that recorded the layer (NaN mean if none, NaN error below two).
 """
 function save_profile(file, label, evs_runs)
   deepest = maximum(length, evs_runs) - 1
@@ -219,9 +260,9 @@ function save_profile(file, label, evs_runs)
     println(io, CampsPP.label_header(label, nothing))
     for l in 0:deepest
       fields = Any[l]
-      for j in sites
+      for c in cols
         xs = Float64[evs_runs[r][l + 1] for r in 1:R
-                     if run_site[r] == j && length(evs_runs[r]) > l]
+                     if run_col[r] == c && length(evs_runs[r]) > l]
         push!(fields, isempty(xs) ? NaN : mean(xs))
         push!(fields, length(xs) < 2 ? NaN : std(xs) / sqrt(length(xs)))
       end
@@ -231,7 +272,7 @@ function save_profile(file, label, evs_runs)
   end
 end
 
-""" Indices of the runs whose ⟨Z_j⟩ in `as` and `bs` differ by more than `atol` at some \
+""" Indices of the runs whose expectation values in `as` and `bs` differ by more than `atol` at some \
 layer that both recorded. """
 mismatched_runs(as, bs; atol) = [r for r in eachindex(as, bs)
   if !all(isapprox.(as[r][1:min(end, length(bs[r]))], bs[r][1:min(end, length(as[r]))]; atol = atol))]
@@ -265,12 +306,12 @@ for (iε, ε) in enumerate(εs)
     switch_gates, switch_ks, stop_gates = Int[], Int[], Int[]
     B = budgets[m]
 
-    # One run of method m for (sample i, site j): the driver's result, timed with @timed.
+    # One run of method m for (sample i, column c): the driver's result, timed with @timed.
     # The circuit, observable and initial state are built outside the timing (as in
     # Comptime_prob_tm.jl).
-    function run_method(i, j)
+    function run_method(i, c)
       gates, phases = circuit(i)
-      obs = local_z(N, j)
+      obs = column_obs(c)
       if m == :campspp
         ψ = computationalcamps(N, neel_ones)
         f = () -> campspp_circuit_dynamics(ψ, campspp_χ,
@@ -292,10 +333,10 @@ for (iε, ε) in enumerate(εs)
       return @timed f()
     end
 
-    run_method(0, first(sites))    # untimed warm-up
+    run_method(0, first(cols))    # untimed warm-up
 
     for r in 1:R
-      out, time, _, gctime = run_method(run_sample[r], run_site[r])
+      out, time, _, gctime = run_method(run_sample[r], run_col[r])
       if m == :campspp
         evs, tstop, bds, nps, pws, pcs, s_switch, k_switch = out
         # PP starts one past the last CAMPS-recorded layer; pad so that row k is layer k
