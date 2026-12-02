@@ -1,4 +1,4 @@
-# Kicked Ising, script level: Comptime_kim.jl against test/CONVENTIONS.md §2 "Kicked Ising"
+# Kicked Ising, script level: Dynamics_kim.jl against test/CONVENTIONS.md §2 "Kicked Ising"
 # (KIM plan step 2 and its budget revision). The script runs small, in child processes on the
 # root environment, and its output files are checked against the spec and the dense reference.
 # Runs stop on per-method budgets, checked at layer ends, or on the cap `t_max`; every check
@@ -76,7 +76,7 @@
 #        also under `:z`, where the runs, profile and full headers are pinned to their text
 #        before this change (the spec: unchanged).
 #      - Default outdir (no `outdir` argument, run in a temporary working directory):
-#        output/Comptime_kim_string under `:string`, output/Comptime_kim under `:z`.
+#        output/Dynamics_kim_string under `:string`, output/Dynamics_kim under `:z`.
 #      - `:z` with N = 3 and the default obs_sites ([1, 1]) is not refused.
 #      - Refused before any output, naming the parameter: observable = x; under `:string`:
 #        obs_sites empty, repeated, 0 or N + 1; obs_paulis with I, lower case, or of length 3
@@ -116,7 +116,7 @@
 #     the form `# x = …` don't count as labels.
 #
 # Tiers (KIM plan step 4): the helper and reference checks run in the fast tier; the script
-# runs (testset "Comptime_kim.jl (KIM)", about 6 min) only in the slow tier.
+# runs (testset "Dynamics_kim.jl (KIM)", about 6 min) only in the slow tier.
 #   STABSANDWICH_SLOW=1 julia --project=. -t 2 test/TestKimScript.jl   (or test/runtests.jl)
 #
 # STABSANDWICH_SCRIPT_DIR (default: the repository root) points the runs at another copy of
@@ -128,7 +128,7 @@ using Statistics: mean, std, quantile
 
 const ROOT = dirname(@__DIR__)
 const SCRIPT_DIR = get(ENV, "STABSANDWICH_SCRIPT_DIR", ROOT)
-const SCRIPT = "Comptime_kim.jl"
+const SCRIPT = "Dynamics_kim.jl"
 
 isdefined(@__MODULE__, :DenseReference) ||
   include(joinpath(ROOT, "CampsPP", "test", "DisentangleCAMPS", "DenseReference.jl"))
@@ -667,7 +667,7 @@ end
 end
 
 if get(ENV, "STABSANDWICH_SLOW", "") != ""
-@testset "Comptime_kim.jl (KIM)" begin
+@testset "Dynamics_kim.jl (KIM)" begin
   N, tmax = KIM_N, KIM_TMAX
   L = kim_spec_L(N)
   le = [L * l for l in 1:tmax]
@@ -705,7 +705,7 @@ if get(ENV, "STABSANDWICH_SLOW", "") != ""
         test_checks(checks)
         @test !isfile(joinpath(out1, "eps_kim.txt"))       # :random only
       else
-        @info "Comptime_kim.jl (uniform) failed" stdout_ err
+        @info "Dynamics_kim.jl (uniform) failed" stdout_ err
       end
     end
 
@@ -778,7 +778,7 @@ if get(ENV, "STABSANDWICH_SLOW", "") != ""
           end
           test_checks(checks)
         else
-          @info "Comptime_kim.jl (binding budgets) failed" stdout_ err
+          @info "Dynamics_kim.jl (binding budgets) failed" stdout_ err
         end
 
         # 2b. CAMPS-PP, CAMPS and MPS reach their budgets exactly on the cap, so s = 1 at
@@ -809,7 +809,7 @@ if get(ENV, "STABSANDWICH_SLOW", "") != ""
                 samples = 1, dense = udense, stops = wantc, tmax = tc)
               test_checks(checks)
             else
-              @info "Comptime_kim.jl (budgets on the cap) failed" stdout_ err
+              @info "Dynamics_kim.jl (budgets on the cap) failed" stdout_ err
             end
           end
         end
@@ -841,7 +841,7 @@ if get(ENV, "STABSANDWICH_SLOW", "") != ""
                 samples = 1, dense = udense, stops = wants)
               test_checks(checks)
             else
-              @info "Comptime_kim.jl (CAMPS/MPS budgets) failed" stdout_ err
+              @info "Dynamics_kim.jl (CAMPS/MPS budgets) failed" stdout_ err
             end
           end
         end
@@ -892,7 +892,7 @@ if get(ENV, "STABSANDWICH_SLOW", "") != ""
         end
         test_checks(checks)
       else
-        @info "Comptime_kim.jl (random) failed" stdout_ err
+        @info "Dynamics_kim.jl (random) failed" stdout_ err
       end
     end
 
@@ -903,7 +903,7 @@ if get(ENV, "STABSANDWICH_SLOW", "") != ""
       code, stdout_, err = run_script(SCRIPT, "N=$N", "t_max=1", "methods=$m", "εs=0.1",
         "sites=1", args..., "outdir=$out4")
       ok = code == 0 && isfile(joinpath(out4, "layers_kim_$m.txt"))
-      ok || @info "Comptime_kim.jl (unselected settings) failed" stdout_ err
+      ok || @info "Dynamics_kim.jl (unselected settings) failed" stdout_ err
       @test ok
     end
 
@@ -952,7 +952,7 @@ const STRING_REFUSALS = [
   ("sites still validated", r"(?<!obs_)sites", ["observable=string", "sites=0,2"])]
 
 if get(ENV, "STABSANDWICH_SLOW", "") != ""
-@testset "Comptime_kim.jl, observable = :string" begin
+@testset "Dynamics_kim.jl, observable = :string" begin
   N, tmax = STR_N, STR_TMAX
   mktempdir() do dir
     common = ["N=$N", "t_max=$tmax", "methods=$(join(METHODS_ALL, ','))", "observable=string",
@@ -990,7 +990,7 @@ if get(ENV, "STABSANDWICH_SLOW", "") != ""
             @test same_full
           end
         else
-          @info "Comptime_kim.jl ($name) failed" stdout_ err
+          @info "Dynamics_kim.jl ($name) failed" stdout_ err
         end
       end
     end
@@ -1016,12 +1016,12 @@ if get(ENV, "STABSANDWICH_SLOW", "") != ""
           all(maxabsdiff(us[i], spec_u(i, ε, N)) <= 1e-15 for ((_, us), ε) in zip(table, εs) for i in 1:samples)
         test_checks(checks)
       else
-        @info "Comptime_kim.jl (string, random) failed" stdout_ err
+        @info "Dynamics_kim.jl (string, random) failed" stdout_ err
       end
     end
 
     @testset "6e. :z parameter line and headers" begin
-      # Under :z the headers are those before the observable switch (text of Comptime_kim.jl
+      # Under :z the headers are those before the observable switch (text of Dynamics_kim.jl
       # at d113c08; the spec: unchanged); the parameter line lists the observable parameters
       out = joinpath(dir, "z_params")
       code, stdout_, err = run_script(SCRIPT, "N=$N", "t_max=2", "methods=pp", "εs=0.3",
@@ -1039,14 +1039,14 @@ if get(ENV, "STABSANDWICH_SLOW", "") != ""
           "[layer, ⟨Z_j⟩; one block per run (# sample r), one set per ε]")
         test_checks(checks)
       else
-        @info "Comptime_kim.jl (:z parameters) failed" stdout_ err
+        @info "Dynamics_kim.jl (:z parameters) failed" stdout_ err
       end
     end
 
     @testset "6f. default outdir" begin
       # No outdir argument: the script writes relative to its working directory
-      for (obs, want, other) in (("string", "Comptime_kim_string", "Comptime_kim"),
-                                 ("z", "Comptime_kim", "Comptime_kim_string"))
+      for (obs, want, other) in (("string", "Dynamics_kim_string", "Dynamics_kim"),
+                                 ("z", "Dynamics_kim", "Dynamics_kim_string"))
         wd = mktempdir(dir)
         code, stdout_, err = run_script(SCRIPT, "N=4", "t_max=1", "methods=pp", "εs=0.1", "sites=1",
           "observable=$obs"; dir = wd)
@@ -1062,7 +1062,7 @@ if get(ENV, "STABSANDWICH_SLOW", "") != ""
       code, stdout_, err = run_script(SCRIPT, "N=3", "t_max=1", "methods=pp", "εs=0.1", "sites=1",
         "outdir=$out")
       ok = code == 0 && isfile(joinpath(out, "layers_kim_pp.txt"))
-      ok || @info "Comptime_kim.jl (:z, N = 3) failed" stdout_ err
+      ok || @info "Dynamics_kim.jl (:z, N = 3) failed" stdout_ err
       @test ok
     end
 

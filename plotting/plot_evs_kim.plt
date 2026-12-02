@@ -1,9 +1,9 @@
 # Mean ⟨Z_j⟩ (observable = :z) or ⟨P⟩ (observable = :string) per layer of the kicked Ising
 # circuit, one curve per ε ≠ 0 block, no error bars.
 #
-# Input: evs_kim_<method>_<thl exponent>.txt as written by Comptime_kim.jl.
+# Input: evs_kim_<method>_<thl exponent>.txt as written by Dynamics_kim.jl.
 # obs     "z" (default) or "string": which default output folder to read,
-#         output/Comptime_kim or output/Comptime_kim_string
+#         output/Dynamics_kim or output/Dynamics_kim_string
 # dir     directory holding the file (default: the newest fetched run's copy of
 #         that folder; run=<id> picks another, see run.plt)
 # method  method tag in the file name (default "pp")
@@ -11,10 +11,10 @@
 # col     data column to plot (default 2, the first site's mean; site k of the
 #         header's sites list is column 2k; a :string file has only column 2)
 # Output: EVs_kim_<method>_<thl>.png in output/plots/<run id>.
-#   gnuplot -e "dir='output/Comptime_kim_N16'" plotting/plot_evs_kim.plt
+#   gnuplot -e "dir='output/Dynamics_kim_N16'" plotting/plot_evs_kim.plt
 #   gnuplot -e "obs='string'" plotting/plot_evs_kim.plt
 if (!exists("obs")) { obs = "z" }
-datadir = (obs eq "string") ? "output/Comptime_kim_string" : "output/Comptime_kim"
+datadir = (obs eq "string") ? "output/Dynamics_kim_string" : "output/Dynamics_kim"
 load "plotting/run.plt"
 if (!exists("dir")) { dir = rundir }
 plotdir = plot_dir(dir)

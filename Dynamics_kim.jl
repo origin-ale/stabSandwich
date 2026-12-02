@@ -16,12 +16,12 @@ using .ScriptSetup
 # layer, until the method reaches its budget (checked at layer ends) or the cap t_max. With
 # observable = :string a run is one sample, and the observable is the single Pauli string
 # P = ∏_k σ_k on sites s_k (obs_paulis, obs_sites; default Z_1 Z_{N÷2}), e.g.
-#   julia --project=. Comptime_kim.jl observable=string obs_paulis=Y obs_sites=1,2,3,4 N=4
+#   julia --project=. Dynamics_kim.jl observable=string obs_paulis=Y obs_sites=1,2,3,4 N=4
 
 # == Parameters ===============================================================
 # Override from the command line as key=value (`help` lists them); lists are
 # comma-separated, without spaces, e.g.
-#   julia --project=. Comptime_kim.jl methods=campspp,pp εs=0,0.05 sites=1,2
+#   julia --project=. Dynamics_kim.jl methods=campspp,pp εs=0,0.05 sites=1,2
 params = @parameters begin
   # Methods to run, in output-column order.
   # Available: :campspp (CAMPS-PP), :camps (CAMPS), :mps (MPS), :pp (PP)
@@ -49,7 +49,7 @@ params = @parameters begin
   rng_seed = 100
 
   # CAMPS-PP (sandwich, ie. s-)
-  campspp_χ = 64 # s-CAMPS bond dimension that triggers s-PP
+  campspp_χ = 16 # s-CAMPS bond dimension that triggers s-PP
   campspp_thl = 1e-10 # Threshold for truncation during s-PP (> 0)
   campspp_Pmax = 100_000 # Budget: stop once s-PP has ≥ this many Pauli strings
 
@@ -65,12 +65,12 @@ params = @parameters begin
 
   # Pauli propagation
   pp_thl = 1e-10 # Threshold for truncation during PP (> 0)
-  pp_Pmax = 100_000 # Budget: stop once PP has ≥ this many Pauli strings
+  pp_Pmax = 10_000_000 # Budget: stop once PP has ≥ this many Pauli strings
 
   # BLAS and Strided threads; runs go one after another (see Comptime_prob_tm.jl)
   blas_threads = 1
 
-  outdir = observable == :string ? "output/Comptime_kim_string" : "output/Comptime_kim"
+  outdir = observable == :string ? "output/Dynamics_kim_string" : "output/Dynamics_kim"
 end
 
 # == Validation (before any output) ===========================================
