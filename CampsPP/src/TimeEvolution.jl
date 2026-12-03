@@ -173,6 +173,13 @@ $rtol): the propagated sum is corrupt")
   return nothing
 end
 
+"""```deadline_passed(deadline)```
+
+The drivers' wall-time check (test/CONVENTIONS.md §2 "Deadline"): ```false``` for \
+```nothing```, else whether ```time() ≥ deadline```."""
+deadline_passed(::Nothing) = false
+deadline_passed(deadline::Real) = time() >= deadline
+
 # == Circuit evolution ==================================================================
 #
 # Common to all `*_circuit_dynamics` functions (test/CONVENTIONS.md §2):
@@ -185,26 +192,35 @@ end
 #   `l<TAB>value` (create it first with `initialize_output`), then a
 #   `# … stopped at gate i (reason)` line and two blank lines;
 # - the input state is copied, not modified;
-# - `showprogress = true` prints plain-text progress lines (see `ProgressLog`).
+# - `showprogress = true` prints plain-text progress lines (see `ProgressLog`);
+# - `deadline` (default `nothing`: no limit) is a wall-clock time to compare with `time()`:
+#   the run stops after the first record point at which `time() ≥ deadline`, that value
+#   still recorded (not checked at t = 0, nor between record points). The stop line names
+#   the end of the circuit or the budget whenever that applies, and `(wall time)` otherwise.
+#   The composed drivers pass it to both parts, and don't start PP if the deadline had
+#   passed at the CAMPS part's last record point after t = 0 (the CAMPS drivers report that
+#   through the internal keyword `deadline_hit`, a `Ref{Bool}`).
 
-"""```campspp_circuit_dynamics(ψ, χ, thl, Nmax, gates, phases, obs[, output]; showprogress = false, k = 0, layer_ends = nothing, track = false)```
+"""```campspp_circuit_dynamics(ψ, χ, thl, Nmax, gates, phases, obs[, output]; showprogress = false, k = 0, layer_ends = nothing, track = false, deadline = nothing)```
 
 CAMPS-PP ("sandwich") evolution of a copy of the CAMPS ψ: ```camps_circuit_dynamics``` \
 until the bond dimension reaches ```χ```, then ```pauliprop_circuit_dynamics``` for the \
 remaining gates, evaluating the propagated observable on the CAMPS state at the switch. \
 PP drops terms with |c| < ```thl``` and stops after the first record point at which the \
 propagated sum has ≥ ```Nmax``` terms. ```k``` is the number of magic qubits ψ already \
-has. Recording, ```gates```/```phases``` and ```output``` as described at the top of this \
-section (in TimeEvolution.jl); the CAMPS and PP parts write to the same file.
+has. Recording, ```gates```/```phases```, ```output``` and ```deadline``` as described at \
+the top of this section (in TimeEvolution.jl); the CAMPS and PP parts write to the same \
+file. PP is not started if the deadline had passed at the CAMPS part's last record point \
+after t = 0.
 
 Returns ```(evs, s)```: one value per record point reached, starting at t = 0 (CAMPS \
 values then PP values, with no gap or repeat at the switch), and ```s```, the last gate \
-applied (```length(gates)``` unless PP stopped on ```Nmax```). With ```track = true```, \
-returns ```(evs, s, bonddims, nterms, avgweights, avgcoeffs, s_switch, k_switch)```: the \
-CAMPS bond dimension at t = 0 and at each CAMPS record point; the number of Pauli terms, \
-mean weight and mean |c| of the observable at the switch and then at each PP record point; \
-the last gate applied in CAMPS (PP starts at ```s_switch + 1```) and the number of magic \
-qubits there."""
+applied (```length(gates)``` unless PP stopped on ```Nmax``` or a stop on the deadline). \
+With ```track = true```, returns ```(evs, s, bonddims, nterms, avgweights, avgcoeffs, \
+s_switch, k_switch)```: the CAMPS bond dimension at t = 0 and at each CAMPS record point; \
+the number of Pauli terms, mean weight and mean |c| of the observable at the switch and \
+then at each PP record point; the last gate applied in CAMPS (PP starts at \
+```s_switch + 1```) and the number of magic qubits there."""
 function campspp_circuit_dynamics(
 ψ_ext::mt.QubitCAMPS,
 χ::Integer,
@@ -217,35 +233,28 @@ output;
 showprogress = false,
 k = 0,
 layer_ends = nothing,
-track = false)
+track = false,
+deadline = nothing)
   ψ = deepcopy(ψ_ext)
 
-  if track
-    # Keep the switch point: `s_switch` is the last gate applied in CAMPS
-    # (PP starts at `s_switch + 1`; it equals length(gates) if CAMPS never hit
-    # χ) and `k_switch` the number of magic qubits there
-    ψ_evo, k_switch, s_switch, evs_camps, bonddims = camps_circuit_dynamics(
-      ψ, gates, phases, χ, obs, output;
-      showprogress = showprogress, k = k, layer_ends = layer_ends, track = true)
+  # `s_switch` is the last gate applied in CAMPS (PP starts at `s_switch + 1`; it equals
+  # length(gates) if CAMPS never hit χ) and `k_switch` the number of magic qubits there
+  hit = Ref(false)
+  camps_out = camps_circuit_dynamics(
+    ψ, gates, phases, χ, obs, output;
+    showprogress = showprogress, k = k, layer_ends = layer_ends, track = track,
+    deadline = deadline, deadline_hit = hit)
+  ψ_evo, k_switch, s_switch, evs_camps = camps_out
 
-    s, evs_pp, nterms, avgweights, avgcoeffs = pauliprop_circuit_dynamics(
-      ψ_evo, s_switch, gates, phases, thl, Nmax, obs, output;
-      showprogress = showprogress, layer_ends = layer_ends, track = true)
-  else
-    ψ_evo, _, s, evs_camps = camps_circuit_dynamics(
-      ψ, gates, phases, χ, obs, output;
-      showprogress = showprogress, k = k, layer_ends = layer_ends)
-
-    s, evs_pp = pauliprop_circuit_dynamics(
-      ψ_evo, s, gates, phases, thl, Nmax, obs, output;
-      showprogress=showprogress, layer_ends = layer_ends)
-  end
+  pp_out = pp_part(ψ_evo, s_switch, hit[], gates, phases, thl, Nmax, obs, output;
+    showprogress = showprogress, layer_ends = layer_ends, track = track, deadline = deadline)
+  s, evs_pp = pp_out
 
   evs_tot = []
   append!(evs_tot, evs_camps)
   append!(evs_tot, evs_pp)
 
-  track && return evs_tot, s, bonddims, nterms, avgweights, avgcoeffs,
+  track && return evs_tot, s, camps_out[5], pp_out[3], pp_out[4], pp_out[5],
     s_switch, k_switch
   return evs_tot, s
 end
@@ -261,20 +270,116 @@ obs::pp.PauliSum;
 showprogress = false,
 k = 0,
 layer_ends = nothing,
-track = false)
+track = false,
+deadline = nothing)
   return campspp_circuit_dynamics(
     ψ_ext, χ, thl, Nmax, gates, phases, obs, nothing;
-    showprogress = showprogress, k = k, layer_ends = layer_ends, track = track)
+    showprogress = showprogress, k = k, layer_ends = layer_ends, track = track,
+    deadline = deadline)
 end
 
-"""```camps_circuit_dynamics(ψ, gates, phases, χ, obs[, output]; showprogress = false, k = 0, layer_ends = nothing, track = false)```
+# PP part of the composed drivers, from the CAMPS state `ψ_switch` after `s_switch` gates.
+# If the deadline had passed at the CAMPS part's last record point after t = 0 (`dl_hit`),
+# PP is not started: no value, no stop line, s = s_switch, and with `track` the PP lists hold
+# only the hand-over entry. Returns what `pauliprop_circuit_dynamics` returns.
+function pp_part(ψ_switch, s_switch, dl_hit, gates, phases, thl, Nmax, obs, output;
+    showprogress, layer_ends, track, deadline)
+  if dl_hit
+    track && return s_switch, [], Int[length(obs)], Float64[meanweight(obs)],
+      Float64[meancoeff(obs)]
+    return s_switch, []
+  end
+  return pauliprop_circuit_dynamics(
+    ψ_switch, s_switch, gates, phases, thl, Nmax, obs, output;
+    showprogress = showprogress, layer_ends = layer_ends, track = track, deadline = deadline)
+end
+
+"""```campssrcpp_circuit_dynamics(ψ, χ, camps_thl, thl, Nmax, gates, phases, obs[, output]; criterion = :entangle, strategy = :brickwork, showprogress = false, layer_ends = nothing, track = false, deadline = nothing)```
+
+CAMPS-PP whose CAMPS part is ```campssrc_circuit_dynamics``` (SVD apply of non-Clifford \
+gates with threshold ```camps_thl```, layer-end search disentangler with ```criterion``` \
+and ```strategy```) instead of the analytical ```camps_circuit_dynamics``` \
+(test/CONVENTIONS.md §2 "CAMPS-PP with the search disentangler"). A copy of ψ is evolved \
+with campssrc and ```χmax = χ```, so the switch is at the first record point after t = 0 \
+at which the bond dimension, measured after the layer-end disentangler, is ≥ ```χ``` (an \
+integer ≥ 1); then ```pauliprop_circuit_dynamics``` (threshold ```thl```, budget \
+```Nmax```) continues from the campssrc state, not normalised, at gate ```s_switch + 1```. \
+Recording, ```output``` (both parts write to it) and ```deadline``` as described at the \
+top of this section (in TimeEvolution.jl); ```layer_ends```, ```showprogress``` and \
+```deadline``` go to both parts. PP is not started if the deadline had passed at the CAMPS \
+part's last record point after t = 0.
+
+Returns ```(evs, s)```: campssrc's values from t = 0, then PP's, with no gap or repeat, and \
+the last gate applied. With ```track = true```, returns ```(evs, s, bonddims, nterms, \
+avgweights, avgcoeffs, s_switch)```: campssrc's bond dimensions (t = 0 and each of its \
+record points), PP's number of terms, mean weight and mean |c| (the hand-over entry, then \
+one entry per PP record point), and the last gate of the CAMPS part (```length(gates)``` if \
+it reached the end of the circuit)."""
+function campssrcpp_circuit_dynamics(
+ψ_ext::mt.QubitCAMPS,
+χ::Integer,
+camps_thl::Real,
+thl::Real,
+Nmax::Integer,
+gates::Vector,
+phases::Vector,
+obs::pp.PauliSum,
+output;
+criterion = :entangle,
+strategy = :brickwork,
+showprogress = false,
+layer_ends = nothing,
+track = false,
+deadline = nothing)
+  hit = Ref(false)
+  camps_out = campssrc_circuit_dynamics(
+    ψ_ext, gates, phases, camps_thl, obs, output;
+    criterion = criterion, strategy = strategy, showprogress = showprogress,
+    layer_ends = layer_ends, track = track, χmax = χ, deadline = deadline,
+    deadline_hit = hit)
+  ψ_switch, s_switch, evs_camps = camps_out
+
+  pp_out = pp_part(ψ_switch, s_switch, hit[], gates, phases, thl, Nmax, obs, output;
+    showprogress = showprogress, layer_ends = layer_ends, track = track, deadline = deadline)
+  s, evs_pp = pp_out
+
+  evs_tot = []
+  append!(evs_tot, evs_camps)
+  append!(evs_tot, evs_pp)
+
+  track && return evs_tot, s, camps_out[4], pp_out[3], pp_out[4], pp_out[5], s_switch
+  return evs_tot, s
+end
+
+function campssrcpp_circuit_dynamics(
+ψ_ext::mt.QubitCAMPS,
+χ::Integer,
+camps_thl::Real,
+thl::Real,
+Nmax::Integer,
+gates::Vector,
+phases::Vector,
+obs::pp.PauliSum;
+criterion = :entangle,
+strategy = :brickwork,
+showprogress = false,
+layer_ends = nothing,
+track = false,
+deadline = nothing)
+  return campssrcpp_circuit_dynamics(
+    ψ_ext, χ, camps_thl, thl, Nmax, gates, phases, obs, nothing;
+    criterion = criterion, strategy = strategy, showprogress = showprogress,
+    layer_ends = layer_ends, track = track, deadline = deadline)
+end
+
+"""```camps_circuit_dynamics(ψ, gates, phases, χ, obs[, output]; showprogress = false, k = 0, layer_ends = nothing, track = false, deadline = nothing)```
 
 Evolve a copy of the CAMPS ψ, which has ```k``` magic qubits, gate by gate with \
 ```apply!(ψ, k, P, ϕ)``` (exact Cliffords, disentangling, no truncation), recording ⟨obs⟩ \
 as described at the top of this section (in TimeEvolution.jl). Stops at the end of the \
 circuit, or after the gate that brings the bond dimension to ≥ ```χ``` (checked before \
-each gate). Values are recorded only at record points, so a stop inside a layer leaves \
-that layer unrecorded.
+each gate), or after the first record point at which ```deadline``` has passed. Values \
+are recorded only at record points, so a stop inside a layer leaves that layer unrecorded.
 
 Returns ```(ψ, k, i, evs)```: the evolved CAMPS, its number of magic qubits, the last gate \
 applied and the recorded values; with ```track = true``` also the bond dimension at t = 0 \
@@ -288,10 +393,12 @@ obs::pp.PauliSum;
 showprogress = false,
 k = 0,
 layer_ends = nothing,
-track = false)
+track = false,
+deadline = nothing)
   return camps_circuit_dynamics(
     ψ_ext, gates, phases, χ, obs, nothing;
-    showprogress = showprogress, k = k, layer_ends = layer_ends, track = track)
+    showprogress = showprogress, k = k, layer_ends = layer_ends, track = track,
+    deadline = deadline)
 end
 
 function camps_circuit_dynamics(
@@ -304,7 +411,9 @@ output;
 showprogress = false,
 k = 0,
 layer_ends = nothing,
-track = false)
+track = false,
+deadline = nothing,
+deadline_hit = nothing)
 
   ψ = deepcopy(ψ_ext)
   N = nqubits_state(ψ)
@@ -319,6 +428,7 @@ track = false)
   append_expectation!(evs_camps, output, ψ, obs_mt, 0)
   track && push!(bonddims, DisentangleCAMPS.bonddim(ψ))
   layer += 1
+  dl_hit = false   # deadline passed at the last record point after t = 0
 
   while DisentangleCAMPS.bonddim(ψ) < χ && i < M
     i += 1
@@ -331,17 +441,21 @@ track = false)
       append_expectation!(evs_camps, output, ψ, obs_mt, layer)
       track && push!(bonddims, DisentangleCAMPS.bonddim(ψ))
       layer += 1
+      dl_hit = deadline_passed(deadline)
     end
 
     showprogress && log_progress!(progress, i,
       "bond dim." => (DisentangleCAMPS.bonddim(ψ), χ), "k" => (k, N))
+    dl_hit && break
   end
+  isnothing(deadline_hit) || (deadline_hit[] = dl_hit)
 
   showprogress && log_done!(progress, i,
     "bond dim." => (DisentangleCAMPS.bonddim(ψ), χ), "k" => (k, N))
   if !isnothing(output)
     open(output, "a") do f
-      reason = (i == M) ? "(end of circuit)" : "(bond dim. ≥ $χ)"
+      reason = (i == M) ? "(end of circuit)" :
+        DisentangleCAMPS.bonddim(ψ) >= χ ? "(bond dim. ≥ $χ)" : "(wall time)"
       println(f, "# CAMPS stopped at gate $i ", reason, "\n\n")
     end
   end
@@ -350,7 +464,7 @@ track = false)
   return ψ, k, i, evs_camps
 end
 
-"""```campssrc_circuit_dynamics(ψ, gates, phases, thl, obs[, output]; criterion = :entangle, strategy = :brickwork, showprogress = false, layer_ends = nothing, track = false, χmax = nothing)```
+"""```campssrc_circuit_dynamics(ψ, gates, phases, thl, obs[, output]; criterion = :entangle, strategy = :brickwork, showprogress = false, layer_ends = nothing, track = false, χmax = nothing, deadline = nothing)```
 
 CAMPS without analytical (per-gate) disentangling: non-Clifford gates go straight into the MPS
 with SVD truncation, while the search disentangler still runs at layer ends until truncation
@@ -361,8 +475,9 @@ record point the layer-end disentangler (`criterion`, `strategy`, at most N swee
 runs until the run is flagged as truncated, i.e. once norm² < (1 − thl)·norm²(t = 0); after that it
 no longer runs. With an integer `χmax`, the run stops after the first record point at which the bond
 dimension (measured after the layer-end disentangler) is ≥ `χmax`; that value is still recorded. With
-the default `nothing` it runs to the end of the circuit. Returns `(ψ, i, evs)`, plus the bond
-dimension at each record point if `track`; `i` is the last gate applied.
+the default `nothing` it runs to the end of the circuit. `deadline` is checked where `χmax` is (see
+the top of this section). Returns `(ψ, i, evs)`, plus the bond dimension at each record point if
+`track`; `i` is the last gate applied.
 
 !!! warning
     For thl ≲ 1e-13 the truncation flag is unreliable: the rounding drift of the norm (about
@@ -380,11 +495,13 @@ strategy = :brickwork,
 showprogress = false,
 layer_ends = nothing,
 track = false,
-χmax = nothing)
+χmax = nothing,
+deadline = nothing)
   return campssrc_circuit_dynamics(
     ψ_ext, gates, phases, thl, obs, nothing;
     criterion = criterion, strategy = strategy,
-    showprogress = showprogress, layer_ends = layer_ends, track = track, χmax = χmax)
+    showprogress = showprogress, layer_ends = layer_ends, track = track, χmax = χmax,
+    deadline = deadline)
 end
 
 function campssrc_circuit_dynamics(
@@ -399,7 +516,9 @@ strategy = :brickwork,
 showprogress = false,
 layer_ends = nothing,
 track = false,
-χmax = nothing)
+χmax = nothing,
+deadline = nothing,
+deadline_hit = nothing)
 
   ψ = deepcopy(ψ_ext)
   N = nqubits_state(ψ)
@@ -419,6 +538,7 @@ track = false,
   norm0_sq = norm(ψ)^2
   truncated = false
   stopped = false
+  dl_hit = false   # deadline passed at the last record point after t = 0
 
   append_expectation!(evs_camps, output, ψ, obs_mt, 0)
   track && push!(bonddims, DisentangleCAMPS.bonddim(ψ))
@@ -444,16 +564,18 @@ track = false,
       if !isnothing(χmax) && DisentangleCAMPS.bonddim(ψ) >= χmax
         stopped = true
       end
+      dl_hit = deadline_passed(deadline)
     end
 
     showprogress && log_progress!(progress, i, "bond dim." => DisentangleCAMPS.bonddim(ψ))
-    stopped && break
+    (stopped || dl_hit) && break
   end
+  isnothing(deadline_hit) || (deadline_hit[] = dl_hit)
 
   showprogress && log_done!(progress, i, "bond dim." => DisentangleCAMPS.bonddim(ψ))
   if !isnothing(output)
     open(output, "a") do f
-      reason = stopped ? "(bond dim. ≥ $χmax)" : "(end of circuit)"
+      reason = stopped ? "(bond dim. ≥ $χmax)" : (i == M) ? "(end of circuit)" : "(wall time)"
       println(f, "# CAMPS (SVD) stopped at gate $i ", reason, "\n\n")
     end
   end
@@ -462,15 +584,16 @@ track = false,
   return ψ, i, evs_camps
 end
 
-"""```pauliprop_circuit_dynamics(ψ, start_gate, gates, phases, thl, Nmax, obs[, output]; showprogress = false, layer_ends = nothing, track = false)```
-```pauliprop_circuit_dynamics(onebitinds, gates, phases, thl, Nmax, obs[, output]; showprogress = false, layer_ends = nothing, track = false)```
+"""```pauliprop_circuit_dynamics(ψ, start_gate, gates, phases, thl, Nmax, obs[, output]; showprogress = false, layer_ends = nothing, track = false, deadline = nothing)```
+```pauliprop_circuit_dynamics(onebitinds, gates, phases, thl, Nmax, obs[, output]; showprogress = false, layer_ends = nothing, track = false, deadline = nothing)```
 
 Pauli propagation (Heisenberg picture) of ```obs``` through the circuit, recording ⟨obs⟩ \
 as described at the top of this section (in TimeEvolution.jl). At each record point the \
 observable is propagated from scratch back through all PP gates so far (```pp.propagate``` \
 with ```min_abs_coeff = thl```), checked with ```check_pp_norm```, and evaluated on the \
 initial state. Stops at the end of the circuit or after the first record point at which \
-the propagated sum has ≥ ```Nmax``` terms (the value there is still recorded).
+the propagated sum has ≥ ```Nmax``` terms or ```deadline``` has passed (the value there is \
+still recorded).
 
 - With a CAMPS ```ψ``` (the continuation of CAMPS-PP): the gates after ```start_gate``` are \
   propagated and evaluated on ψ (which is not evolved). Only the record points after \
@@ -492,10 +615,11 @@ Nmax::Integer,
 obs::pp.PauliSum;
 showprogress = false,
 layer_ends = nothing,
-track = false)
+track = false,
+deadline = nothing)
   return pauliprop_circuit_dynamics(
     ψ_ext, start_gate, gates, phases, thl, Nmax, obs, nothing;
-    showprogress = showprogress, layer_ends = layer_ends, track = track)
+    showprogress = showprogress, layer_ends = layer_ends, track = track, deadline = deadline)
 end
 
 function pauliprop_circuit_dynamics(
@@ -509,7 +633,8 @@ obs::pp.PauliSum,
 output;
 showprogress = false,
 layer_ends = nothing,
-track = false)
+track = false,
+deadline = nothing)
 
   ψ = deepcopy(ψ_ext)
   M = length(gates)
@@ -529,7 +654,8 @@ track = false)
   track && push!(avgweights, meanweight(obs))
   track && push!(avgcoeffs, meancoeff(obs))
 
-  while NP < Nmax && i < M
+  dl_hit = false
+  while NP < Nmax && i < M && !dl_hit
     i += 1
     gate = gates[i]
     angle = -2. * phases[i]
@@ -546,6 +672,7 @@ track = false)
       track && push!(avgcoeffs, meancoeff(paulisum))
       append_expectation!(evs_pp, output, ψ, paulisum, layer)
       layer += 1
+      dl_hit = deadline_passed(deadline)
     end
 
     showprogress && log_progress!(progress, i, "n. of Paulis" => (NP, Nmax))
@@ -554,7 +681,8 @@ track = false)
   showprogress && log_done!(progress, i, "n. of Paulis" => (NP, Nmax))
   if !isnothing(output)
     open(output, "a") do f
-      reason = (i == M) ? "(end of circuit)" : "(n. of Paulis ≥ $Nmax)"
+      reason = (i == M) ? "(end of circuit)" :
+        NP >= Nmax ? "(n. of Paulis ≥ $Nmax)" : "(wall time)"
       println(f, "# Pauli prop. stopped at gate $i ", reason, "\n\n")
     end
   end
@@ -571,10 +699,11 @@ Nmax::Integer,
 obs::pp.PauliSum;
 showprogress = false,
 layer_ends = nothing,
-track = false)
+track = false,
+deadline = nothing)
   return pauliprop_circuit_dynamics(
     onebitinds, gates, phases, thl, Nmax, obs, nothing;
-    showprogress = showprogress, layer_ends = layer_ends, track = track)
+    showprogress = showprogress, layer_ends = layer_ends, track = track, deadline = deadline)
 end
 
 function pauliprop_circuit_dynamics(
@@ -587,7 +716,8 @@ obs::pp.PauliSum,
 output::Union{AbstractString, Nothing};
 showprogress = false,
 layer_ends = nothing,
-track = false)
+track = false,
+deadline = nothing)
 
   M = length(gates)
   i = 0
@@ -608,7 +738,8 @@ track = false)
   track && push!(avgcoeffs, meancoeff(obs))
   layer += 1
 
-  while NP < Nmax && i < M
+  dl_hit = false
+  while NP < Nmax && i < M && !dl_hit
     i += 1
     gate = gates[i]
     angle = -2. * phases[i]
@@ -625,6 +756,7 @@ track = false)
       track && push!(avgcoeffs, meancoeff(paulisum))
       append_expectation!(evs_pp, output, onebitinds, paulisum, layer)
       layer += 1
+      dl_hit = deadline_passed(deadline)
     end
 
     showprogress && log_progress!(progress, i, "n. of Paulis" => (NP, Nmax))
@@ -633,7 +765,8 @@ track = false)
   showprogress && log_done!(progress, i, "n. of Paulis" => (NP, Nmax))
   if !isnothing(output)
     open(output, "a") do f
-      reason = (i == M) ? "(end of circuit)" : "(n. of Paulis ≥ $Nmax)"
+      reason = (i == M) ? "(end of circuit)" :
+        NP >= Nmax ? "(n. of Paulis ≥ $Nmax)" : "(wall time)"
       println(f, "# Pauli prop. stopped at gate $i ", reason, "\n\n")
     end
   end
@@ -641,7 +774,7 @@ track = false)
   return i, evs_pp
 end
 
-"""```mps_circuit_dynamics(ψ, gates, phases, thl, obs, output; showprogress = false, layer_ends = nothing, χmax = nothing)```
+"""```mps_circuit_dynamics(ψ, gates, phases, thl, obs, output; showprogress = false, layer_ends = nothing, χmax = nothing, deadline = nothing)```
 
 Plain MPS evolution of a copy of the ITensors MPS ψ: each gate exp(iϕP) is applied as an \
 MPO (```MagicTensors.apply!```, ITensorMPS densitymatrix algorithm) with SVD cutoff \
@@ -649,8 +782,8 @@ MPO (```MagicTensors.apply!```, ITensorMPS densitymatrix algorithm) with SVD cut
 the top of this section (in TimeEvolution.jl); ```output``` is required, pass \
 ```nothing``` for no file. With the default ```χmax = nothing``` it runs to the end of the \
 circuit; with an integer ```χmax``` it stops after the first record point at which \
-```maxlinkdim(ψ)``` is ≥ ```χmax``` (that value is still recorded). Returns \
-```(ψ, evs)```."""
+```maxlinkdim(ψ)``` is ≥ ```χmax``` (that value is still recorded). ```deadline``` is \
+checked where ```χmax``` is (see the top of this section). Returns ```(ψ, evs)```."""
 function mps_circuit_dynamics(
   ψ_ext::MPS,
   gates::Vector,
@@ -660,7 +793,8 @@ function mps_circuit_dynamics(
   output;
   showprogress = false,
   layer_ends = nothing,
-  χmax = nothing
+  χmax = nothing,
+  deadline = nothing
 )
   ψ = deepcopy(ψ_ext)                              
   N = length(ψ)
@@ -669,6 +803,7 @@ function mps_circuit_dynamics(
   layer = 0
   evs = []
   stopped = false
+  dl_hit = false
   progress = ProgressLog("MPS gate", M; enabled = showprogress, indent = 2)
   obs_mt = mt.QubitPauliSum(obs)
 
@@ -689,6 +824,7 @@ function mps_circuit_dynamics(
       if !isnothing(χmax) && maxlinkdim(ψ) >= χmax
         stopped = true
       end
+      dl_hit = deadline_passed(deadline)
     end
     # Entropies only for the progress display, and only when a line is due.
     # mt.entanglement_entropy works on a copy, so the gauge of ψ (and hence what the next
@@ -696,7 +832,7 @@ function mps_circuit_dynamics(
     if showprogress && isdue(progress, i)
       log_progress!(progress, i, mps_progress_values(ψ)...)
     end
-    stopped && break
+    (stopped || dl_hit) && break
   end
 
   # Entropies cost an SVD sweep: only when the final line is not printed yet
@@ -705,7 +841,7 @@ function mps_circuit_dynamics(
   end
   if !isnothing(output)
     open(output, "a") do f
-      reason = stopped ? "(bond dim. ≥ $χmax)" : "(end of circuit)"
+      reason = stopped ? "(bond dim. ≥ $χmax)" : (i == M) ? "(end of circuit)" : "(wall time)"
       println(f, "# MPS stopped at gate $i ", reason, "\n\n")
     end
   end

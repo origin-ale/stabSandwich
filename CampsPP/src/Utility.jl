@@ -35,11 +35,15 @@ end
 
 Block header of the ```save_*``` writers: ```label = "n" => n``` gives \
 ```# n = <n>, μ = <μ>``` (count mode); the T11 replay passes ```"p" => p```, giving \
-```# p = <p>, μ = <μ>```. With ```μ = nothing``` (models without a μ, e.g. \
-```"ε" => ε``` for the kicked Ising model) the header is ```# <k> = <v>```. In the \
-writers' docstrings, ```# n = …``` stands for any of these."""
+```# p = <p>, μ = <μ>```. With ```μ = nothing``` (models without a μ) the header is \
+```# <k> = <v>```, and a tuple of pairs ```(k1 => v1, k2 => v2, …)``` gives \
+```# k1 = v1, k2 = v2, …``` (the kicked Ising model: \
+```("ε_Y" => εY, "ε_Z" => εZ)```). In the writers' docstrings, ```# n = …``` stands for \
+any of these."""
 label_header(label::Pair{<:AbstractString}, μ) = "# $(label.first) = $(label.second), μ = $μ"
 label_header(label::Pair{<:AbstractString}, ::Nothing) = "# $(label.first) = $(label.second)"
+label_header(labels::Tuple{Vararg{Pair}}, ::Nothing) =
+  "# " * join(("$(l.first) = $(l.second)" for l in labels), ", ")
 
 """ ```save_full_samples(output_full, μ, label, evs)```
 
