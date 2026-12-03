@@ -283,10 +283,68 @@ const THREADS_CASES = ["_apply_on_sites!", "disentangler", "old_entangle_gates",
   "BondSearchDisentangler", "campspp", "camps", "pauliprop", "campssrc chi3/snake",
   "campssrc entangle/brickwork"]
 
+# KIM pairs plan step 2: KIM samples with per-site ε_Z and ε_Y ≠ 0 (the spec circuit of
+# KimSpec.jl, so these cases don't wait for the εY keyword of `kicked_ising_circuit`), for
+# `mps_circuit_dynamics` (not covered above), campssrc with `χmax` (the CAMPS part of
+# campssrcpp; also the premise that χ = 4 switches mid-run) and `campssrcpp_circuit_dynamics`
+# (gated until it exists; the child reports whether it does).
+const KIM_THREADS_CHILD = """
+include($(repr(joinpath(@__DIR__, "KimSpec.jl"))))
+""" * raw"""
+import PauliPropagation as pp
+using ITensors, ITensorMPS
+const KIM_SRCPP = isdefined(CampsPP, :campssrcpp_circuit_dynamics)
+report("campssrcpp defined", KIM_SRCPP)
+const KIM_N, KIM_T = 8, 4
+const KIM_M = 3 * KIM_N * KIM_T
+function kim_sample(seed)
+  rng = MersenneTwister(seed)
+  εZ = 0.1 .+ 0.3 .* rand(rng, KIM_N)
+  εY = 0.1 .+ 0.3 .* rand(rng, KIM_N)
+  strings, phases = kim_spec_circuit(εZ, KIM_T, KIM_N; εY)
+  gates = map(strings) do s
+    qs = [j for j in 1:KIM_N if s[j] != 'I']
+    pp.PauliRotation([Symbol(s[j]) for j in qs], qs)
+  end
+  return gates, phases, collect(2:2:KIM_N), local_z(KIM_N, 1), [3 * KIM_N * l for l in 1:KIM_T]
+end
+function kim_mps_case(seed)
+  gates, phases, ones, O, lends = kim_sample(seed)
+  ψ = MPS(ComplexF64, siteinds("Qubit", KIM_N), [j in ones ? "1" : "0" for j in 1:KIM_N])
+  _, evs = mps_circuit_dynamics(ψ, gates, phases, 1e-12, O, nothing; layer_ends = lends)
+  return evs
+end
+function kim_campssrc_case(seed)
+  gates, phases, ones, O, lends = kim_sample(seed)
+  _, i, evs, bonddims = campssrc_circuit_dynamics(computationalcamps(KIM_N, ones), gates, phases,
+    1e-12, O; criterion = :chi3, strategy = :snake, layer_ends = lends, track = true, χmax = 4)
+  return (evs, i, bonddims)
+end
+stress(kim_mps_case, "mps (KIM)"; valid = r -> finite(r) && length(r) == KIM_T + 1, trials = 2)
+stress(kim_campssrc_case, "campssrc χmax = 4 (KIM)"; valid = r -> finite(r[1]) && 0 < r[2] < KIM_M,
+  trials = 2)
+if KIM_SRCPP
+  function kim_srcpp_case(seed)
+    gates, phases, ones, O, lends = kim_sample(seed)
+    return campssrcpp_circuit_dynamics(computationalcamps(KIM_N, ones), 4, 1e-12, 1e-6, 1_000_000,
+      gates, phases, O; criterion = :chi3, strategy = :snake, layer_ends = lends, track = true)
+  end
+  stress(kim_srcpp_case, "campssrcpp (KIM)";
+    valid = r -> finite(r[1]) && r[2] == KIM_M && 0 < r[7] < KIM_M, trials = 2)
+end
+"""
+const KIM_THREADS_CASES = ["mps (KIM)", "campssrc χmax = 4 (KIM)"]
+
 "The checks on the child's reports (also used by the sensitivity runs)."
 function check_threads_child(r)
   @test r["threads"] == (4, 4)
-  @testset "$name" for name in THREADS_CASES
+  cases = [THREADS_CASES; KIM_THREADS_CASES]
+  if r["campssrcpp defined"]
+    push!(cases, "campssrcpp (KIM)")
+  else
+    @test_broken false                      # [gated: KIM pairs step 3] campssrcpp (KIM)
+  end
+  @testset "$name" for name in cases
     c = r[name]
     @test c.refvalid                       # the serial reference itself passes `valid`
     @test c.nthreads_used >= 2             # the tasks really ran concurrently
@@ -300,6 +358,6 @@ end
 # Slow tier only: the child loads CampsPP from scratch (about 35 s) and compiles every path.
 if get(ENV, "STABSANDWICH_SLOW", "") != ""
 @testset "concurrent runs equal serial runs (child, -t 4)" begin
-  check_threads_child(run_child(THREADS_CHILD; flags = `-t 4`))
+  check_threads_child(run_child(THREADS_CHILD * KIM_THREADS_CHILD; flags = `-t 4`))
 end
 end

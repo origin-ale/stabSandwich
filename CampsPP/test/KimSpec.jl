@@ -5,7 +5,8 @@
 #
 # Spec, in the exp(iϕP) convention: per layer, (ZZ, −π/4) on every bond (the bricklayer
 # bonds (1,2), (3,4), … then (2,3), (4,5), …, then the wrap bond (1, N) for N ≥ 3 only), then
-# (Z_j, −(π/2 + ε_j)/2) on j = 1…N, then (Y_j, −π/4) on j = 1…N. Initial state Néel
+# (Z_j, −(π/2 + ε_Z,j)/2) on j = 1…N, then (Y_j, −(π/2 + ε_Y,j)/2) on j = 1…N (KIM pairs plan,
+# spec of 2026-12-03; ε_Y = 0 gives −π/4, the Y kick of the earlier spec). Initial state Néel
 # |0101…⟩: qubit j is |1⟩ for even j.
 
 "Bonds of one KIM layer, in gate order; `wrap = false` drops the wrap bond (an open chain)."
@@ -24,20 +25,22 @@ kim_neel(N) = collect(2:2:N)
 kim_pstring(N, sym::Char, qs) = String([q in qs ? sym : 'I' for q in 1:N])
 
 """
-`kim_spec_circuit(ε, t, N; wrap = true)`: t KIM layers as (strings, phases), strings over
-IXYZ (character j = qubit j), phases in the exp(iϕP) convention. ε is a number (every qubit)
-or a length-N vector (ε_j on qubit j).
+`kim_spec_circuit(εZ, t, N; εY = 0, wrap = true)`: t KIM layers as (strings, phases),
+strings over IXYZ (character j = qubit j), phases in the exp(iϕP) convention. εZ and εY are
+each a number (every qubit) or a length-N vector (the value for qubit j at position j).
 """
-function kim_spec_circuit(εs::AbstractVector, t, N; wrap = true)
-  @assert length(εs) == N
+function kim_spec_circuit(εZ, t, N; εY = 0, wrap = true)
+  εZs = εZ isa Real ? fill(εZ, N) : collect(εZ)
+  εYs = εY isa Real ? fill(εY, N) : collect(εY)
+  @assert length(εZs) == N && length(εYs) == N
   bonds = kim_spec_bonds(N; wrap)
   strings = [[kim_pstring(N, 'Z', b) for b in bonds];
              [kim_pstring(N, 'Z', (j,)) for j in 1:N];
              [kim_pstring(N, 'Y', (j,)) for j in 1:N]]
-  phases = [fill(-π/4, length(bonds)); [-(π/2 + ε) / 2 for ε in εs]; fill(-π/4, N)]
+  phases = [fill(-π/4, length(bonds)); [-(π/2 + ε) / 2 for ε in εZs];
+            [-(π/2 + ε) / 2 for ε in εYs]]
   return repeat(strings, t), repeat(Float64.(phases), t)
 end
-kim_spec_circuit(ε::Real, t, N; kw...) = kim_spec_circuit(fill(ε, N), t, N; kw...)
 
 """
 `kim_dense_profile(strings, phases, N, layer; ones = kim_neel(N))`: dense ⟨Z_j⟩ for every
@@ -56,7 +59,10 @@ function kim_dense_profile(strings, phases, N, layer; ones = kim_neel(N))
   return permutedims(reduce(hcat, rows))
 end
 
-"Dense ⟨Z_j⟩ profile of t spec layers with deviation(s) ε from the Néel state ((t + 1) × N)."
-kim_dense_profile(ε, t, N; wrap = true, ones = kim_neel(N)) =
-  kim_dense_profile(kim_spec_circuit(ε, t, N; wrap)..., N,
-                    length(first(kim_spec_circuit(ε, 1, N; wrap))); ones)
+"""
+Dense ⟨Z_j⟩ profile of t spec layers with Z deviation(s) εZ and Y deviation(s) εY from the
+Néel state ((t + 1) × N).
+"""
+kim_dense_profile(εZ, t, N; εY = 0, wrap = true, ones = kim_neel(N)) =
+  kim_dense_profile(kim_spec_circuit(εZ, t, N; εY, wrap)..., N,
+                    length(first(kim_spec_circuit(εZ, 1, N; εY, wrap))); ones)

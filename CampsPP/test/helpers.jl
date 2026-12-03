@@ -62,6 +62,33 @@ spec_layer_ends(N, t) = [3 * (N - 1) * l for l in 1:t]
 # gates were removed in step 4.)
 include(joinpath(@__DIR__, "KimSpec.jl"))
 
+"""
+The spec KIM circuit (KimSpec.jl) as `pp.PauliRotation` gates and phases, for the drivers:
+gate i acts with the symbols of string i on its non-identity qubits, in increasing order.
+Built from the spec, so tests of the drivers don't depend on `kicked_ising_circuit`.
+"""
+function kim_pp_circuit(εZ, t, N; εY = 0)
+  strings, phases = kim_spec_circuit(εZ, t, N; εY)
+  gates = map(strings) do s
+    qs = [j for j in 1:N if s[j] != 'I']
+    pp.PauliRotation([Symbol(s[j]) for j in qs], qs)
+  end
+  return gates, phases
+end
+
+# -- Gates of the KIM pairs plan (step 2: tests written before the code; step 4 removes
+# them). A gated group records one `@test_broken false` while the name is missing. --------
+
+"Does some method of `f` declare the keyword `kw`?"
+accepts_kw(f, kw::Symbol) = any(m -> kw in Base.kwarg_decl(m), methods(f))
+
+"`kicked_ising_circuit` takes `εY` (KIM pairs plan step 3)."
+has_kim_εY() = accepts_kw(kicked_ising_circuit, :εY)
+"`campssrcpp_circuit_dynamics` exists (KIM pairs plan step 3)."
+has_campssrcpp() = isdefined(CampsPP, :campssrcpp_circuit_dynamics)
+"Driver `f` takes `deadline` (KIM pairs plan step 3)."
+has_deadline(f) = accepts_kw(f, :deadline)
+
 "Is `v` non-increasing, up to rounding at the level of `tol`?"
 nonincreasing(v; tol = 1e-10) = all(v[i+1] <= v[i] + tol for i in 1:length(v)-1)
 

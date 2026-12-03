@@ -356,6 +356,58 @@ const HEADER = ["# N=46  ", "# Cycle obs", "", ""]
         ""])
     end
 
+    # KIM pairs (CONVENTIONS.md §2 "Labels", 2026-12-03): `label_header(labels, nothing)`
+    # with a tuple of pairs writes `# k₁ = v₁, k₂ = v₂, …`, joined by ", "; the writers with
+    # μ = nothing write it. KIM blocks: `# ε_Y = <ε_Y>, ε_Z = <ε_Z>`, Float64 values as Julia
+    # prints them. The single-pair forms above are unchanged. Gated on the tuple method
+    # (KIM pairs plan step 3).
+    if hasmethod(CampsPP.label_header, Tuple{Tuple{Pair{String, Float64}, Pair{String, Float64}}, Nothing})
+      @testset "multi-pair labels (KIM pairs)" begin
+        lh = CampsPP.label_header
+        @test lh(("ε_Y" => 0.0, "ε_Z" => 0.05), nothing) == "# ε_Y = 0.0, ε_Z = 0.05"
+        @test lh(("ε_Y" => -0.1, "ε_Z" => 1e-5), nothing) == "# ε_Y = -0.1, ε_Z = 1.0e-5"
+        @test lh(("a" => 1, "b" => 2.5, "c" => "x"), nothing) == "# a = 1, b = 2.5, c = x"
+        @test lh(("ε" => 0.1,), nothing) == "# ε = 0.1"               # one item: no separator
+        # Negative check: the order of the items is kept
+        @test lh(("ε_Z" => 0.05, "ε_Y" => 0.0), nothing) != lh(("ε_Y" => 0.0, "ε_Z" => 0.05), nothing)
+        # Single-pair forms unchanged
+        @test lh("ε" => 0.1, nothing) == "# ε = 0.1"
+        @test lh("n" => 3, 0.6) == "# n = 3, μ = 0.6"
+
+        pair = ("ε_Y" => 0.0, "ε_Z" => 0.05)
+        H = "# ε_Y = 0.0, ε_Z = 0.05"
+        path = file("full_pair.txt")
+        save_full_samples(path, nothing, pair, stack_samples([[1.0, 0.5], [0.75]]))
+        save_full_samples(path, nothing, ("ε_Y" => 0.2, "ε_Z" => 0.0), stack_samples([[2.0]]))
+        @test matches_golden(path, [H;
+          "# sample 1"; "0\t1.0"; "1\t0.5"; ""; "# sample 2"; "0\t0.75"; ""; "";
+          "# ε_Y = 0.2, ε_Z = 0.0"; "# sample 1"; "0\t2.0"; ""; ""])
+
+        path = file("persample_pair.txt")
+        save_per_sample(path, nothing, pair, [1.5, 2.25], [0.0, 0.125])
+        @test matches_golden(path, [H; "1 1.5 0.0"; "2 2.25 0.125"; ""; ""])
+
+        path = file("peaks_pair.txt")
+        save_peaks(path, [[1, 2], [5]], nothing, pair)
+        @test matches_golden(path, [H; "1 2"; "2 5"; ""; ""])
+
+        path = file("stats_pair.txt")
+        save_stats(path, stack_samples([[0.5, 0.5]]), nothing, pair)
+        @test matches_golden(path, [H; "0 0.5 NaN"; "1 0.5 NaN"; ""; ""])
+
+        path = file("maxcol_pair.txt")
+        save_stats_maxcol(path, [[1.0, 2.0], [2.0, 1.0]], nothing, pair)
+        @test matches_golden(path, [H * ", max sample = 1";
+          "0 1.5 0.5 1.0 2 1.25 1.5 1.75 1.0 2.0";
+          "1 1.5 0.5 2.0 2 1.25 1.5 1.75 1.0 2.0";
+          ""; ""])
+      end
+    else
+      @testset "multi-pair labels (KIM pairs) [gated: KIM pairs step 3]" begin
+        @test_broken false
+      end
+    end
+
     @testset "save_rows" begin
       path = file("rows.txt")
       initialize_output(path, "obs", ["N" => "46"])
