@@ -1,34 +1,32 @@
-# Mean ⟨Z_j⟩ (observable = :z) or ⟨P⟩ (observable = :string) per layer of the kicked Ising
-# circuit, one curve per ε ≠ 0 block, no error bars.
+# Mean ⟨P⟩ (observable = :string) or ⟨O⟩ (observable = :parities) per layer of the kicked
+# Ising circuit, one curve per (ε_Y, ε_Z) block, no error bars.
 #
 # Input: evs_kim_<method>_<thl exponent>.txt as written by Dynamics_kim.jl.
-# obs     "z" (default) or "string": which default output folder to read,
-#         output/Dynamics_kim or output/Dynamics_kim_string
+# obs     "string" (default) or "parities": which default output folder to read,
+#         output/Dynamics_kim or output/Dynamics_kim_parities
 # dir     directory holding the file (default: the newest fetched run's copy of
 #         that folder; run=<id> picks another, see run.plt)
 # method  method tag in the file name (default "pp")
 # thl     exponent suffix of the file name (default "10", i.e. thl 1e-10)
-# col     data column to plot (default 2, the first site's mean; site k of the
-#         header's sites list is column 2k; a :string file has only column 2)
 # Output: EVs_kim_<method>_<thl>.png in output/plots/<run id>.
 #   gnuplot -e "dir='output/Dynamics_kim_N16'" plotting/plot_evs_kim.plt
-#   gnuplot -e "obs='string'" plotting/plot_evs_kim.plt
-if (!exists("obs")) { obs = "z" }
-datadir = (obs eq "string") ? "output/Dynamics_kim_string" : "output/Dynamics_kim"
+#   gnuplot -e "obs='parities'" plotting/plot_evs_kim.plt
+if (!exists("obs")) { obs = "string" }
+datadir = (obs eq "parities") ? "output/Dynamics_kim_parities" : "output/Dynamics_kim"
 load "plotting/run.plt"
 if (!exists("dir")) { dir = rundir }
 plotdir = plot_dir(dir)
 if (!exists("method")) { method = "pp" }
 if (!exists("thl")) { thl = "10" }
-if (!exists("col")) { col = 2 }
 
 input = dir.'/evs_kim_'.method.'_'.thl.'.txt'
 
-# ε labels from the file's "# ε = …" block headers, in block order
-epss = system(sprintf("grep -a '^# ε =' '%s' | sed 's/^# ε = //'", input))
-nb = words(epss)
+# Pair labels from the file's "# ε_Y = <ε_Y>, ε_Z = <ε_Z>" block headers, in block order,
+# as "<ε_Y>,<ε_Z>" words
+pairs = system(sprintf("grep -a '^# ε_Y =' '%s' | sed 's/^# ε_Y = \\([^,]*\\), ε_Z = \\(.*\\)$/\\1,\\2/'", input))
+nb = words(pairs)
 if (nb == 0) {
-  print sprintf("plot_evs_kim.plt: no '# ε =' blocks in %s", input)
+  print sprintf("plot_evs_kim.plt: no '# ε_Y = …, ε_Z = …' blocks in %s", input)
   exit status 1
 }
 
@@ -36,27 +34,20 @@ set term pngcairo size 900, 600 font ",14"
 set output plotdir."/EVs_kim_".method."_".thl.".png"
 set title nqubits(input)."-qubit kicked Ising, ".method." (thl 10^{-".thl."})"
 set xlabel "Layer"
-# y label from the header: the string's label "P = <label>" (:string), else ⟨Z⟩; a long
-# label (e.g. a global parity) becomes ⟨P⟩ with its number of sites
+# y label from the header: "P = <label>" (:string) or the parity sum (:parities); a long
+# string label (e.g. a global parity) becomes ⟨P⟩ with its number of sites
 plabel = system(sprintf("grep -a -m1 '^# Cycle' '%s' | sed -n 's/.*, P = \\([^;]*\\);.*/\\1/p'", input))
 if (strlen(plabel) == 0) {
-  set ylabel "⟨Z⟩"
+  set ylabel "⟨X^{⊗N} + Y^{⊗N} + Z^{⊗N}⟩"
+  set yrange [-3.3:3.3]
 } else {
   if (strlen(plabel) <= 24) { set ylabel "⟨".plabel."⟩" } \
   else { set ylabel sprintf("⟨P⟩, %d-site string", words(plabel)) }
+  set yrange [-1.1:1.1]
 }
 set xrange [0:*]
 set autoscale xfixmax
-set yrange [-1.1:1.1]
-set key outside right title "ε"
+set key outside right title "(ε_Y, ε_Z)"
 
-# 0-based indices of the blocks with ε ≠ 0 (the noiseless block is left out)
-idxs = ""
-do for [i=1:nb] { if (word(epss, i) + 0 != 0) { idxs = idxs.sprintf(" %d", i - 1) } }
-if (words(idxs) == 0) {
-  print sprintf("plot_evs_kim.plt: no ε ≠ 0 blocks in %s", input)
-  exit status 1
-}
-
-plot for [k=1:words(idxs)] input index (word(idxs, k) + 0) using 1:col \
-     with linespoints pt 7 ps 0.8 title word(epss, word(idxs, k) + 1)
+plot for [i=1:nb] input index (i - 1) using 1:2 \
+     with linespoints pt 7 ps 0.8 title "(".word(pairs, i).")"

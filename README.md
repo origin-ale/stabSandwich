@@ -51,16 +51,17 @@ julia --project=. -t 4 Comptime_prob_tm.jl methods=campspp,pp magic_counts=0,20 
   to a file can be followed with `tail -f`.
 - **Threads.** Every script gives BLAS and Strided 1 thread: at these sizes more only costs
   time (plan item 7's thread test, 2026-11-20: `-t 8` was 1.5–1.8× slower than `-t 1`).
-  `Comptime_prob_tm.jl` and `TransferredMag_varparams.jl` take a `blas_threads=…` override
-  (recorded in the output headers; Strided is capped at `-t`). Only
-  `TransferredMag_varparams.jl` runs samples in parallel, one per Julia thread (`-t`);
-  `Comptime_prob_tm.jl` runs them one after another, so that its per-sample times aren't
-  contended, and needs no more than `-t 1`.
+  `Comptime_prob_tm.jl`, `TransferredMag_varparams.jl` and `Dynamics_kim.jl` take a
+  `blas_threads=…` override (recorded in the output headers; Strided is capped at `-t`).
+  `TransferredMag_varparams.jl` runs samples in parallel, and `Dynamics_kim.jl` runs, one per
+  Julia thread (`-t`); `Comptime_prob_tm.jl` runs them one after another, so that its
+  per-sample times aren't contended, and needs no more than `-t 1`. On carlos use at most 20
+  threads, and always pass `-t` to `scripts/remote/run.sh` (`-t auto` would take 192).
 
 | Script | Computes |
 |---|---|
 | `Comptime_prob_tm.jl` | Transferred magnetization in doped XXZ Floquet circuits (N = 46): computation time, resources (bond dimension, number and weight of Paulis), expectation values and switch points vs the number of doped gate triples per sample (exactly n, placed uniformly at random), for CAMPS-PP, CAMPS, MPS and PP. |
-| `Dynamics_kim.jl` | ⟨Z_j⟩ in the self-dual kicked Ising model near its Clifford point (periodic chain, Néel initial state, deviation ε of the Z field, uniform or per-site random): computation time, stop layers, resources, expectation-value profiles and switch points vs ε, for CAMPS-PP, CAMPS, MPS and PP. Each run (sample, site) goes until its method's budget (`pp_Pmax`, `campspp_Pmax`, `camps_χmax`, `mps_χmax`) or the cap `t_max` (default 2N). `observable=string` records one Pauli string instead (`obs_paulis`, `obs_sites`; default Z_1 Z_{N/2}, e.g. `obs_paulis=Y` on every site for the global parity), one run per sample, into `output/Dynamics_kim_string`; see test/CONVENTIONS.md §2 "Kicked Ising". |
+| `Dynamics_kim.jl` | ⟨O⟩ in the self-dual kicked Ising model near its Clifford point (periodic chain, Néel initial state) over (ε_Y, ε_Z) pairs (`εYs`, `εZs`, zipped): deviations of the Y kicks from the self-dual point and of the Z kicks from the Clifford point, uniform or per-site random. Stop layers, resources, expectation-value profiles and switch points per pair, for CAMPS-PP with the search disentangler (`:campssrcpp`), CAMPS-PP, CAMPS, MPS and PP. O is one Pauli string (`obs_paulis`, `obs_sites`; default Z_1 Z_{N/2+1}, e.g. `obs_paulis=Y` on every site for the global parity), or `observable=parities` for X^⊗N + Y^⊗N + Z^⊗N (into `output/Dynamics_kim_parities`). Each run (pair, method, sample) goes until its method's budget (`campssrcpp_Pmax`, `campspp_Pmax`, `camps_χmax`, `mps_χmax`, `pp_Pmax`), the cap `t_max` (default 2N) or its wall time `run_walltime`. Runs go in parallel, one per Julia thread (`-t`), and are not timed; outputs don't depend on the thread count unless a run hits its wall time. See test/CONVENTIONS.md §2 "Kicked Ising". |
 | `TransferredMag_varparams.jl` | CAMPS-PP transferred-magnetization dynamics over a grid of doping counts (exactly n doped gate triples per sample) and domain-wall parameters μ. Samples run in parallel threads (`-t`); each sample has its own seed, so results don't depend on the thread count. |
 | `switch_optimization.jl` | CAMPS-PP computation time on random rotation circuits as a function of the switch point (how many gates are left to PP). |
 | `Comptime_ratios.jl` | Exact CAMPS vs PP computation time on random rotation circuits, vs the aspect ratio t/N at fixed N. |
