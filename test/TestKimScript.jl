@@ -61,10 +61,6 @@
 # branches only a positive threshold removes); camps_thl and campssrcpp_camps_thl at their
 # default 1e-12.
 #
-# Gate (step 3): every script run is gated on the script source having `εYs` (NEW_SCRIPT);
-# until then each gated group records one `@test_broken false`. The references and premises
-# of the slow tier don't need the script and run ungated.
-#
 # Not checked (the spec leaves them open): the threshold tag in the evs_kim_* names (only
 # that the full and profile files share it), the PW/PC, non-full and `_peak` resource files,
 # the resource-file headers, the progress lines, the log line counting the s = 2 runs, and
@@ -84,7 +80,8 @@
 #   STABSANDWICH_SLOW=1 julia --project=. -t 2 test/TestKimScript.jl   (or test/runtests.jl)
 #
 # STABSANDWICH_SCRIPT_DIR (default: the repository root) points the runs at another copy of
-# the script; used for the scratch mutants of step 4, not by the suite.
+# the script, and STABSANDWICH_KIM_GROUPS (e.g. "1,6") runs only the script groups with those
+# numbers; both are for scratch mutant runs, not used by the suite.
 
 using Test
 using Random: MersenneTwister
@@ -95,9 +92,6 @@ const ROOT = dirname(@__DIR__)
 const SCRIPT_DIR = get(ENV, "STABSANDWICH_SCRIPT_DIR", ROOT)
 const SCRIPT = "Dynamics_kim.jl"
 const SLOW = get(ENV, "STABSANDWICH_SLOW", "") != ""
-
-# Gate (KIM pairs plan step 3): the rewritten script takes `εYs`
-const NEW_SCRIPT = occursin("εYs", read(joinpath(SCRIPT_DIR, SCRIPT), String))
 
 isdefined(@__MODULE__, :DenseReference) ||
   include(joinpath(ROOT, "CampsPP", "test", "DisentangleCAMPS", "DenseReference.jl"))
@@ -139,17 +133,13 @@ function test_checks(r)
   end
 end
 
-"""
-A group of script runs, gated on the new script (KIM pairs plan step 3): before it lands the
-group records one `@test_broken false`.
-"""
-function gated(f, name)
+const ONLY_GROUPS = split(get(ENV, "STABSANDWICH_KIM_GROUPS", ""), ',', keepempty = false)
+
+"A group of script runs (gated on the new script in step 2; the gate was removed in step 4)."
+function script_group(f, name)
+  isempty(ONLY_GROUPS) || match(r"^\d+", name).match in ONLY_GROUPS || return
   @testset "$name" begin
-    if NEW_SCRIPT
-      f()
-    else
-      @test_broken false
-    end
+    f()
   end
 end
 
@@ -706,7 +696,7 @@ if SLOW
     common = ["N=$N", "t_max=$tmax", "campssrcpp_χ=$CAMPSSRCPP_χ", "campspp_χ=$CAMPSPP_χ", EXACT...]
     out1 = joinpath(dir, "uniform")
 
-    gated("1. pairs, uniform, budgets not binding") do
+    script_group("1. pairs, uniform, budgets not binding") do
       code, so, err = run_script(SCRIPT, common..., "methods=$(join(METHODS_ALL, ','))",
         pair_args(PAIRS)..., HUGE..., "outdir=$out1")
       @test code == 0
@@ -745,7 +735,7 @@ if SLOW
         @test all(any(want(m, p, 1)[2] == 1 && vals(m, p)[want(m, p, 1)[1]] == budget[m] for p in active)
                   for m in METHODS_ALL)
       end
-      gated("2. script run") do
+      script_group("2. script run") do
         out2 = joinpath(dir, "binding")
         code, so, err = run_script(SCRIPT, common..., "methods=$(join(METHODS_ALL, ','))",
           pair_args(PAIRS)..., ("$(BUDGET_NAME[m])=$(budget[m])" for m in METHODS_ALL)..., "outdir=$out2")
@@ -781,7 +771,7 @@ if SLOW
         @testset "2b. premises (on the cap)" begin
           @test all(any(wantc(m, p, 1) == (tc, 1) for p in active) for m in cap_ms)
         end
-        gated("2b. budgets reached on the cap") do
+        script_group("2b. budgets reached on the cap") do
           out = joinpath(dir, "on_cap")
           code, so, err = run_script(SCRIPT, "N=$N", "t_max=$tc", "campssrcpp_χ=$CAMPSSRCPP_χ",
             "campspp_χ=$CAMPSPP_χ", EXACT..., "methods=$(join(cap_ms, ','))", pair_args(active)...,
@@ -804,7 +794,7 @@ if SLOW
       @testset "2c. premises" begin
         @test !isempty(χpairs)
       end
-      !isempty(χpairs) && gated("2c. CAMPS and MPS budgets not swapped") do
+      !isempty(χpairs) && script_group("2c. CAMPS and MPS budgets not swapped") do
         χb = Dict(zip(("camps", "mps"), maximum(χpairs)))
         out = joinpath(dir, "chimax")
         code, so, err = run_script(SCRIPT, "N=$N", "t_max=$tmax", EXACT..., "methods=camps,mps",
@@ -832,7 +822,7 @@ if SLOW
       @testset "premises" begin
         @test ragged(B) >= 1              # the samples of a pair stop at different layers
       end
-      gated("3. script run") do
+      script_group("3. script run") do
         out = joinpath(dir, "random")
         code, so, err = run_script(SCRIPT, "N=$N", "t_max=$tmax", "methods=$(join(METHODS_ALL, ','))",
           "eps_mode=random", "samples=$samples", pair_args(RANDOM_PAIRS)..., "campssrcpp_χ=$CAMPSSRCPP_χ",
@@ -864,7 +854,7 @@ if SLOW
       end
     end
 
-    gated("4. unselected settings not refused; campssrcpp_χ = 1 switches at layer 1") do
+    script_group("4. unselected settings not refused; campssrcpp_χ = 1 switches at layer 1") do
       out = joinpath(dir, "unselected_pp")
       code, so, err = run_script(SCRIPT, "N=$N", "t_max=1", "methods=pp", pair_args([(0.1, 0.2)])...,
         "campssrcpp_thl=0", "campssrcpp_χ=0", "campssrcpp_Pmax=1", "campspp_thl=0", "campspp_Pmax=1",
@@ -929,7 +919,7 @@ if SLOW
         ("obs_paulis of length 3, two sites", r"obs_paulis", ["obs_paulis=Z,Z,Z"]),
         ("N = 1, default obs_sites [1, 1] under :string", r"obs_sites", ["N=1", "observable=string"])]
       # Each case is checked only against the new script (the old one refuses εYs itself)
-      gated("5. refusals") do
+      script_group("5. refusals") do
         for (k, (name, pattern, args)) in enumerate(refusals)
           @testset "$name" begin
             Nargs = any(startswith("N="), args) ? String[] : ["N=$N"]
@@ -947,7 +937,7 @@ if SLOW
         @test refs[(0.0, 0.0)]["pp"].stopvals[1] == 1      # … but not at (0, 0)
       end
       for t in (3, 1)
-        gated("6. run_walltime = 1e-9, t_max = $t") do
+        script_group("6. run_walltime = 1e-9, t_max = $t") do
           out = joinpath(dir, "walltime_$t")
           code, so, err = run_script(SCRIPT, "N=$N", "t_max=$t", "campssrcpp_χ=$CAMPSSRCPP_χ",
             "campspp_χ=$CAMPSPP_χ", EXACT..., "methods=$(join(METHODS_ALL, ','))", pair_args(ps)...,
@@ -970,7 +960,7 @@ if SLOW
       ps = [(0.2, 0.3), (0.0, 0.0)]
       pdense = Dict(p => kim_dense_terms(deviations(:uniform, 1, p, N)..., tmax, N, parity_terms(N)) for p in ps)
       outp = joinpath(dir, "parities")
-      gated("7. parities vs dense, N = 6") do
+      script_group("7. parities vs dense, N = 6") do
         code, so, err = run_script(SCRIPT, common..., "methods=$(join(METHODS_ALL, ','))", pair_args(ps)...,
           HUGE..., "observable=parities", "outdir=$outp")
         @test code == 0
@@ -987,7 +977,7 @@ if SLOW
         checks["no CAMPS-PP switch at (0, 0)"] = all(length(b) == 2 && b[2][2][1][2] == n_gates for b in sw)
         test_checks(checks)
       end
-      gated("7. linearity: O = X-parity + Y-parity + Z-parity runs") do
+      script_group("7. linearity: O = X-parity + Y-parity + Z-parity runs") do
         ms = ["pp", "campssrcpp"]
         fp = Dict(m => full_runs(onefile(outp, Regex("^evs_kim_$(m)_[^_]+_full\\.txt\$"))) for m in ms)
         @test all(!isnothing, values(fp))
@@ -1014,7 +1004,7 @@ if SLOW
           end
         end
       end
-      gated("7. N = 4: t = 0 value +1, default outdirs, obs_sites=1,1 accepted") do
+      script_group("7. N = 4: t = 0 value +1, default outdirs, obs_sites=1,1 accepted") do
         wd = mktempdir(dir)
         code, so, err = run_script(SCRIPT, "N=4", "t_max=2", "methods=pp", "pp_thl=1e-14",
           pair_args([(0.2, 0.3)])..., "observable=parities", "obs_sites=1,1"; dir = wd)
@@ -1043,7 +1033,7 @@ if SLOW
       outs = Dict{String, String}()
       for (k, (name, (σs, ss))) in enumerate([("X5 Z3 Y2", STR_B), ("reordered pairs Y2 X5 Z3", STR_B2),
                                                ("broadcast Y parity", STR_C)])
-        gated("8. $name") do
+        script_group("8. $name") do
           out = joinpath(dir, "string_$k")
           outs[name] = out
           code, so, err = run_script(SCRIPT, "N=$Ns", "t_max=$ts", "campssrcpp_χ=$CAMPSSRCPP_χ",
@@ -1069,10 +1059,14 @@ if SLOW
       end
     end
 
-    gated("9. parallel runs: byte-identical outputs at -t 1, 2, 4") do
+    script_group("9. parallel runs: byte-identical outputs at -t 1, 2, 4") do
       # Pair 1 is slow, pair 2 = (0, 0) fast; methods run in order campssrcpp … pp with
       # binding budgets, so with several threads runs finish out of run order. A script that
-      # writes results in completion order, or a pair before all its runs finished, differs.
+      # writes results in completion order differs. Not caught (step 4 mutant S_PAIR_WRITE):
+      # a script that writes a pair before all its runs finished. The main task, which
+      # writes, runs on thread 1 and gets it back only after a run there ends, by which time
+      # the runs it would race with have finished (also with a fast pair before slow ones,
+      # more runs than threads, N = 8).
       args = ["N=$N", "t_max=6", "methods=$(join(METHODS_ALL, ','))", "eps_mode=random", "samples=3",
               pair_args([(0.3, 0.3), (0.0, 0.0)])..., "campssrcpp_χ=4", "campspp_χ=4", "pp_Pmax=200",
               "campspp_Pmax=200", "campssrcpp_Pmax=200", "camps_χmax=8", "mps_χmax=8"]

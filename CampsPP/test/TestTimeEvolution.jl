@@ -885,10 +885,8 @@ end
   # == KIM pairs plan, step 2 (tests before the code) =====================================
   # CONVENTIONS.md §2 as of 2026-12-03: Y deviation ε_Y in the KIM layer, the composed driver
   # `campssrcpp_circuit_dynamics`, and the `deadline` keyword on every driver. Gates
-  # (helpers.jl): `has_kim_εY()`, `has_campssrcpp()`, `has_deadline(f)`; a closed gate
-  # records one `@test_broken false`. Everything that only needs existing code (the dense
-  # references, the spec-composed reference of campssrcpp and the non-vacuity premises) runs
-  # ungated now.
+  # were removed in step 4 (2026-12-03). The dense references, the spec-composed reference of
+  # campssrcpp and the non-vacuity premises are checked as well as the drivers.
 
   # An observable that is not 0 in the first KIM layers and sees X/Y: ⟨Z_j⟩ alone stays 0
   # for layers 1 … ⌈N/2⌉ at ε_Y = 0 (TestCircuits.jl).
@@ -931,33 +929,27 @@ end
     @test maxabsdiff(dense_dynamics(N, kim_neel(N), g, ϕ, O, [kim_spec_L(N) * l for l in 1:t]), ref) <= EXACT_ATOL
   end
 
-  if has_kim_εY()
-    @testset "KIM with ε_Y: existing drivers vs dense, $name" for (name, εZ, εY) in kimy_cfgs
-      N, t = kimy_N, kimy_t
-      ones = kim_neel(N)
-      O = kp_obs(N)
-      ref = kim_dense_obs(εZ, t, N, O; εY)
-      gates, phases = kicked_ising_circuit(εZ, t, N; εY)
-      M = length(gates)
-      layer_ends = kicked_ising_layerends(N, t)
-      _, _, s, evs = camps_circuit_dynamics(computationalcamps(N, ones), gates, phases, 10^6, O; layer_ends)
+  @testset "KIM with ε_Y: existing drivers vs dense, $name" for (name, εZ, εY) in kimy_cfgs
+    N, t = kimy_N, kimy_t
+    ones = kim_neel(N)
+    O = kp_obs(N)
+    ref = kim_dense_obs(εZ, t, N, O; εY)
+    gates, phases = kicked_ising_circuit(εZ, t, N; εY)
+    M = length(gates)
+    layer_ends = kicked_ising_layerends(N, t)
+    _, _, s, evs = camps_circuit_dynamics(computationalcamps(N, ones), gates, phases, 10^6, O; layer_ends)
+    @test s == M && maxabsdiff(evs, ref) <= EXACT_ATOL
+    _, s, evs = campssrc_circuit_dynamics(computationalcamps(N, ones), gates, phases, 1e-11, O;
+      criterion = :chi3, strategy = :snake, layer_ends)
+    @test s == M && maxabsdiff(evs, ref) <= EXACT_ATOL
+    _, evs = mps_circuit_dynamics(basis_mps(N, ones), gates, phases, 1e-15, O, nothing; layer_ends)
+    @test maxabsdiff(evs, ref) <= EXACT_ATOL
+    s, evs = pauliprop_circuit_dynamics(ones, gates, phases, 0.0, typemax(Int), O; layer_ends)
+    @test s == M && maxabsdiff(evs, ref) <= EXACT_ATOL
+    for χ_campspp in (4, 10^6)
+      evs, s = campspp_circuit_dynamics(computationalcamps(N, ones), χ_campspp, 0.0, typemax(Int),
+        gates, phases, O; layer_ends)
       @test s == M && maxabsdiff(evs, ref) <= EXACT_ATOL
-      _, s, evs = campssrc_circuit_dynamics(computationalcamps(N, ones), gates, phases, 1e-11, O;
-        criterion = :chi3, strategy = :snake, layer_ends)
-      @test s == M && maxabsdiff(evs, ref) <= EXACT_ATOL
-      _, evs = mps_circuit_dynamics(basis_mps(N, ones), gates, phases, 1e-15, O, nothing; layer_ends)
-      @test maxabsdiff(evs, ref) <= EXACT_ATOL
-      s, evs = pauliprop_circuit_dynamics(ones, gates, phases, 0.0, typemax(Int), O; layer_ends)
-      @test s == M && maxabsdiff(evs, ref) <= EXACT_ATOL
-      for χ_campspp in (4, 10^6)
-        evs, s = campspp_circuit_dynamics(computationalcamps(N, ones), χ_campspp, 0.0, typemax(Int),
-          gates, phases, O; layer_ends)
-        @test s == M && maxabsdiff(evs, ref) <= EXACT_ATOL
-      end
-    end
-  else
-    @testset "KIM with ε_Y: existing drivers vs dense [gated: KIM pairs step 3]" begin
-      @test_broken false
     end
   end
 
@@ -1030,54 +1022,47 @@ end
     @test nmid >= 1                               # some χ switches mid-run (not vacuous)
   end
 
-  if has_campssrcpp()
-    @testset "campssrcpp_circuit_dynamics: exact regime, $(cfg.name)" for cfg in srcpp_cfgs
-      (; N, ones, gates, phases, O, rec) = cfg
-      M = length(gates)
-      recv = rec === nothing ? collect(1:M) : rec
-      ψ0 = computationalcamps(N, ones)
-      frame0, ev0 = frame_dagger(ψ0), state_expectation(ψ0, O)
-      ref = dense_dynamics(N, ones, gates, phases, O, recv)
-      _, sf, evsf, bdsf = campssrc_circuit_dynamics(ψ0, gates, phases, srcpp_thl, O;
-        layer_ends = rec, track = true)
-      for χ in srcpp_χs(bdsf)
-        want = srcpp_reference(ψ0, χ, srcpp_thl, 0.0, typemax(Int), gates, phases, O; layer_ends = rec)
-        got = srcpp_run(ψ0, χ, srcpp_thl, 0.0, typemax(Int), gates, phases, O; layer_ends = rec)
-        @test same_srcpp(got, want)
-        @test got.s == M && maxabsdiff(got.evs, ref) <= EXACT_ATOL
-        # Track shapes: bond dimensions at t = 0 and each CAMPS record point; PP lists: the
-        # hand-over entry, then one per PP record point; values: no gap or repeat
-        l = findfirst(>=(χ), bdsf[2:end])
-        ncamps = l === nothing ? length(recv) : l
-        @test length(got.bonddims) == ncamps + 1
-        @test length(got.nterms) == length(got.avgweights) == length(got.avgcoeffs) ==
-              length(recv) - ncamps + 1
-        @test got.nterms[1] == length(O)
-        @test length(got.evs) == length(recv) + 1
-        if l === nothing                          # χ never reached: campssrc's values
-          @test got.s_switch == M && maxabsdiff(got.evs, evsf) <= 1e-12 && got.nterms == [length(O)]
-        end
-        # Without `track`: (evs, s), the same values
-        evs2, s2 = campssrcpp_circuit_dynamics(ψ0, χ, srcpp_thl, 0.0, typemax(Int), gates, phases, O;
-          layer_ends = rec)
-        @test s2 == got.s && maxabsdiff(evs2, got.evs) <= 1e-12
-        # The form with `output = nothing` is the same call
-        evs3, s3 = campssrcpp_circuit_dynamics(ψ0, χ, srcpp_thl, 0.0, typemax(Int), gates, phases, O,
-          nothing; layer_ends = rec)
-        @test s3 == got.s && maxabsdiff(evs3, got.evs) <= 1e-12
+  @testset "campssrcpp_circuit_dynamics: exact regime, $(cfg.name)" for cfg in srcpp_cfgs
+    (; N, ones, gates, phases, O, rec) = cfg
+    M = length(gates)
+    recv = rec === nothing ? collect(1:M) : rec
+    ψ0 = computationalcamps(N, ones)
+    frame0, ev0 = frame_dagger(ψ0), state_expectation(ψ0, O)
+    ref = dense_dynamics(N, ones, gates, phases, O, recv)
+    _, sf, evsf, bdsf = campssrc_circuit_dynamics(ψ0, gates, phases, srcpp_thl, O;
+      layer_ends = rec, track = true)
+    for χ in srcpp_χs(bdsf)
+      want = srcpp_reference(ψ0, χ, srcpp_thl, 0.0, typemax(Int), gates, phases, O; layer_ends = rec)
+      got = srcpp_run(ψ0, χ, srcpp_thl, 0.0, typemax(Int), gates, phases, O; layer_ends = rec)
+      @test same_srcpp(got, want)
+      @test got.s == M && maxabsdiff(got.evs, ref) <= EXACT_ATOL
+      # Track shapes: bond dimensions at t = 0 and each CAMPS record point; PP lists: the
+      # hand-over entry, then one per PP record point; values: no gap or repeat
+      l = findfirst(>=(χ), bdsf[2:end])
+      ncamps = l === nothing ? length(recv) : l
+      @test length(got.bonddims) == ncamps + 1
+      @test length(got.nterms) == length(got.avgweights) == length(got.avgcoeffs) ==
+            length(recv) - ncamps + 1
+      @test got.nterms[1] == length(O)
+      @test length(got.evs) == length(recv) + 1
+      if l === nothing                          # χ never reached: campssrc's values
+        @test got.s_switch == M && maxabsdiff(got.evs, evsf) <= 1e-12 && got.nterms == [length(O)]
       end
-      # The input state is not modified
-      @test frame_dagger(ψ0) == frame0 && state_expectation(ψ0, O) == ev0
+      # Without `track`: (evs, s), the same values
+      evs2, s2 = campssrcpp_circuit_dynamics(ψ0, χ, srcpp_thl, 0.0, typemax(Int), gates, phases, O;
+        layer_ends = rec)
+      @test s2 == got.s && maxabsdiff(evs2, got.evs) <= 1e-12
+      # The form with `output = nothing` is the same call
+      evs3, s3 = campssrcpp_circuit_dynamics(ψ0, χ, srcpp_thl, 0.0, typemax(Int), gates, phases, O,
+        nothing; layer_ends = rec)
+      @test s3 == got.s && maxabsdiff(evs3, got.evs) <= 1e-12
     end
-  else
-    @testset "campssrcpp_circuit_dynamics: exact regime [gated: KIM pairs step 3]" begin
-      @test_broken false
-    end
+    # The input state is not modified
+    @test frame_dagger(ψ0) == frame0 && state_expectation(ψ0, O) == ev0
   end
 
   @testset "campssrcpp: Nmax, thresholds and criterion/strategy reach the right part" begin
-    # Premises on the reference (ungated); the comparisons with the driver are gated.
-    gated = !has_campssrcpp()
+    # Premises on the reference, then the comparisons with the driver.
 
     # Nmax: PP stops at its first record point with ≥ Nmax terms (KIM, χ = 2: early switch)
     let cfg = srcpp_cfgs[1]
@@ -1092,7 +1077,7 @@ end
       @test cut.s == rec[length(full.bonddims) - 1 + j] < rec[end]
       @test length(cut.evs) == length(full.bonddims) + j
       @test maxabsdiff(cut.evs, full.evs[1:length(cut.evs)]) <= 1e-12
-      gated || @test same_srcpp(srcpp_run(ψ0, 2, srcpp_thl, 0.0, Nmax, gates, phases, O; layer_ends = rec), cut)
+      @test same_srcpp(srcpp_run(ψ0, 2, srcpp_thl, 0.0, Nmax, gates, phases, O; layer_ends = rec), cut)
     end
 
     # camps_thl is campssrc's SVD threshold and thl PP's: a configuration where swapping
@@ -1106,7 +1091,7 @@ end
         swapped = srcpp_reference(ψ0, χ, 0.05, srcpp_thl, typemax(Int), gates, phases, O; layer_ends = rec)
         differ = maxabsdiff(good.evs, swapped.evs) > 1e-6 || good.s_switch != swapped.s_switch
         seen_swap |= differ
-        gated || @test same_srcpp(srcpp_run(ψ0, χ, srcpp_thl, 0.05, typemax(Int), gates, phases, O;
+        @test same_srcpp(srcpp_run(ψ0, χ, srcpp_thl, 0.05, typemax(Int), gates, phases, O;
                                             layer_ends = rec), good)
       end
       @test seen_swap
@@ -1125,48 +1110,39 @@ end
           criterion = :chi3, strategy = :snake, layer_ends = rec)
         eb = srcpp_reference(ψ0, χ, srcpp_thl, 0.0, typemax(Int), gates, phases, O; layer_ends = rec)
         nseen += cs.s_switch != eb.s_switch || cs.bonddims != eb.bonddims
-        if !gated
-          @test same_srcpp(srcpp_run(ψ0, χ, srcpp_thl, 0.0, typemax(Int), gates, phases, O;
-            criterion = :chi3, strategy = :snake, layer_ends = rec), cs)
-          @test same_srcpp(srcpp_run(ψ0, χ, srcpp_thl, 0.0, typemax(Int), gates, phases, O;
-            criterion = :entangle, strategy = :brickwork, layer_ends = rec), eb)
-        end
+        @test same_srcpp(srcpp_run(ψ0, χ, srcpp_thl, 0.0, typemax(Int), gates, phases, O;
+          criterion = :chi3, strategy = :snake, layer_ends = rec), cs)
+        @test same_srcpp(srcpp_run(ψ0, χ, srcpp_thl, 0.0, typemax(Int), gates, phases, O;
+          criterion = :entangle, strategy = :brickwork, layer_ends = rec), eb)
       end
     end
     @test nseen >= 1
-    gated && @test_broken false
   end
 
-  if has_campssrcpp()
-    @testset "campssrcpp_circuit_dynamics: output file" begin
-      cfg = srcpp_cfgs[1]
-      (; N, ones, gates, phases, O, rec) = cfg
-      M = length(gates)
-      ψ0 = computationalcamps(N, ones)
-      _, _, _, bdsf = campssrc_circuit_dynamics(ψ0, gates, phases, srcpp_thl, O; layer_ends = rec, track = true)
-      # The smallest χ ≥ 2 that switches before the last record point
-      χ = minimum(c for c in srcpp_χs(bdsf) if c >= 2 &&
-                  something(findfirst(>=(c), bdsf[2:end]), length(rec)) < length(rec))
-      l = findfirst(>=(χ), bdsf[2:end])
-      mktempdir() do dir
-        path = joinpath(dir, "srcpp.txt")
-        evs, s = campssrcpp_circuit_dynamics(ψ0, χ, srcpp_thl, 0.0, typemax(Int), gates, phases, O, path;
-          layer_ends = rec)
-        # Rows 0 … l from the CAMPS part, its stop line, rows l + 1 … t from PP, PP's stop line
-        seq = [startswith(x, '#') ? :stop : parse(Int, split(x, '\t')[1])
-               for x in eachline(path) if !isempty(strip(x))]
-        @test seq == [collect(0:l); :stop; collect(l+1:length(rec)); :stop]
-        rows = [split(x, '\t') for x in eachline(path) if !isempty(strip(x)) && !startswith(x, '#')]
-        @test maxabsdiff([parse(Float64, r[2]) for r in rows], evs) <= 1e-12
-        stops = filter(x -> occursin("stopped at gate", x), readlines(path))
-        @test length(stops) == 2
-        @test occursin("stopped at gate $(rec[l]) ", stops[1]) && occursin("bond dim", stops[1])
-        @test occursin("stopped at gate $M ", stops[2]) && occursin("end of circuit", stops[2])
-      end
-    end
-  else
-    @testset "campssrcpp_circuit_dynamics: output file [gated: KIM pairs step 3]" begin
-      @test_broken false
+  @testset "campssrcpp_circuit_dynamics: output file" begin
+    cfg = srcpp_cfgs[1]
+    (; N, ones, gates, phases, O, rec) = cfg
+    M = length(gates)
+    ψ0 = computationalcamps(N, ones)
+    _, _, _, bdsf = campssrc_circuit_dynamics(ψ0, gates, phases, srcpp_thl, O; layer_ends = rec, track = true)
+    # The smallest χ ≥ 2 that switches before the last record point
+    χ = minimum(c for c in srcpp_χs(bdsf) if c >= 2 &&
+                something(findfirst(>=(c), bdsf[2:end]), length(rec)) < length(rec))
+    l = findfirst(>=(χ), bdsf[2:end])
+    mktempdir() do dir
+      path = joinpath(dir, "srcpp.txt")
+      evs, s = campssrcpp_circuit_dynamics(ψ0, χ, srcpp_thl, 0.0, typemax(Int), gates, phases, O, path;
+        layer_ends = rec)
+      # Rows 0 … l from the CAMPS part, its stop line, rows l + 1 … t from PP, PP's stop line
+      seq = [startswith(x, '#') ? :stop : parse(Int, split(x, '\t')[1])
+             for x in eachline(path) if !isempty(strip(x))]
+      @test seq == [collect(0:l); :stop; collect(l+1:length(rec)); :stop]
+      rows = [split(x, '\t') for x in eachline(path) if !isempty(strip(x)) && !startswith(x, '#')]
+      @test maxabsdiff([parse(Float64, r[2]) for r in rows], evs) <= 1e-12
+      stops = filter(x -> occursin("stopped at gate", x), readlines(path))
+      @test length(stops) == 2
+      @test occursin("stopped at gate $(rec[l]) ", stops[1]) && occursin("bond dim", stops[1])
+      @test occursin("stopped at gate $M ", stops[2]) && occursin("end of circuit", stops[2])
     end
   end
 
@@ -1188,14 +1164,17 @@ end
   dl_stoplines(path) = filter(x -> occursin("stopped at gate", x), readlines(path))
 
   # Runners: (dl, gates, phases, layer_ends, output) → (s, evs), with `s = nothing` where the
-  # driver doesn't return it (mps)
+  # driver doesn't return it (mps). With `output = nothing` they call the arity without
+  # `output` (mps has only one), so both arities pass the deadline on (a step-4 mutant that
+  # dropped it in campssrcpp's wrapper survived when every call passed `nothing`).
+  dl_out(out) = out === nothing ? () : (out,)
   function dl_camps(dl, g, ϕ, le, out)
-    r = camps_circuit_dynamics(computationalcamps(dl_N, dl_ones), g, ϕ, 10^6, dl_O, out;
+    r = camps_circuit_dynamics(computationalcamps(dl_N, dl_ones), g, ϕ, 10^6, dl_O, dl_out(out)...;
       layer_ends = le, dlkw(dl)...)
     return (r[3], r[4])
   end
   function dl_campssrc(dl, g, ϕ, le, out)
-    r = campssrc_circuit_dynamics(computationalcamps(dl_N, dl_ones), g, ϕ, srcpp_thl, dl_O, out;
+    r = campssrc_circuit_dynamics(computationalcamps(dl_N, dl_ones), g, ϕ, srcpp_thl, dl_O, dl_out(out)...;
       criterion = :chi3, strategy = :snake, layer_ends = le, dlkw(dl)...)
     return (r[2], r[3])
   end
@@ -1204,17 +1183,17 @@ end
     return (nothing, r[2])
   end
   function dl_pp(dl, g, ϕ, le, out)
-    r = pauliprop_circuit_dynamics(dl_ones, g, ϕ, 0.0, typemax(Int), dl_O, out; layer_ends = le, dlkw(dl)...)
+    r = pauliprop_circuit_dynamics(dl_ones, g, ϕ, 0.0, typemax(Int), dl_O, dl_out(out)...; layer_ends = le, dlkw(dl)...)
     return (r[1], r[2])
   end
   function dl_campspp(dl, g, ϕ, le, out)
-    r = campspp_circuit_dynamics(computationalcamps(dl_N, dl_ones), 10^6, 0.0, typemax(Int), g, ϕ, dl_O, out;
+    r = campspp_circuit_dynamics(computationalcamps(dl_N, dl_ones), 10^6, 0.0, typemax(Int), g, ϕ, dl_O, dl_out(out)...;
       layer_ends = le, dlkw(dl)...)
     return (r[2], r[1])
   end
   function dl_campssrcpp(dl, g, ϕ, le, out)
     r = campssrcpp_circuit_dynamics(computationalcamps(dl_N, dl_ones), 10^6, srcpp_thl, 0.0, typemax(Int),
-      g, ϕ, dl_O, out; layer_ends = le, dlkw(dl)...)
+      g, ϕ, dl_O, dl_out(out)...; layer_ends = le, dlkw(dl)...)
     return (r[2], r[1])
   end
   dl_runners = Any[
@@ -1222,135 +1201,116 @@ end
     ("campssrc_circuit_dynamics", campssrc_circuit_dynamics, dl_campssrc),
     ("mps_circuit_dynamics", mps_circuit_dynamics, dl_mps),
     ("pauliprop_circuit_dynamics (basis state)", pauliprop_circuit_dynamics, dl_pp),
-    ("campspp_circuit_dynamics", campspp_circuit_dynamics, dl_campspp)]
-  has_campssrcpp() && push!(dl_runners,
-    ("campssrcpp_circuit_dynamics", campssrcpp_circuit_dynamics, dl_campssrcpp))
+    ("campspp_circuit_dynamics", campspp_circuit_dynamics, dl_campspp),
+    ("campssrcpp_circuit_dynamics", campssrcpp_circuit_dynamics, dl_campssrcpp)]
 
   @testset "deadline: the configuration" begin
     ref = dense_dynamics(dl_N, dl_ones, dl_gates, dl_phases, dl_O, dl_rec)
     @test length(unique(round.(ref; digits = 6))) == length(ref)    # a cut at the wrong point shows
     @test abs(ref[2] - ref[1]) > 0.05
-    has_campssrcpp() || @test_broken false        # campssrcpp joins the runners in step 3
   end
 
   @testset "deadline: $name" for (name, f, runf) in dl_runners
-    if !has_deadline(f)
-      @test_broken false                          # [gated: KIM pairs step 3]
-    else
-      full = runf(:none, dl_gates, dl_phases, dl_rec, nothing)
-      @test length(full[2]) == dl_t + 1
-      # nothing and Inf: as without the keyword
-      for dl in (nothing, Inf)
-        r = runf(dl, dl_gates, dl_phases, dl_rec, nothing)
-        @test r[1] == full[1] && r[2] == full[2]
-      end
-      # Past deadline: t = 0 and record point 1, then stop (not checked at t = 0; the value at
-      # the stop is recorded)
-      r = runf(time() - 1, dl_gates, dl_phases, dl_rec, nothing)
+    full = runf(:none, dl_gates, dl_phases, dl_rec, nothing)
+    @test length(full[2]) == dl_t + 1
+    # nothing and Inf: as without the keyword
+    for dl in (nothing, Inf)
+      r = runf(dl, dl_gates, dl_phases, dl_rec, nothing)
+      @test r[1] == full[1] && r[2] == full[2]
+    end
+    # Past deadline: t = 0 and record point 1, then stop (not checked at t = 0; the value at
+    # the stop is recorded)
+    r = runf(time() - 1, dl_gates, dl_phases, dl_rec, nothing)
+    @test length(r[2]) == 2
+    @test maxabsdiff(r[2], full[2][1:2]) <= 1e-12
+    r[1] === nothing || @test r[1] == dl_rec[1]
+    # Every gate a record point: stops after gate 1
+    r = runf(time() - 1, dl_gates, dl_phases, nothing, nothing)
+    @test length(r[2]) == 2
+    r[1] === nothing || @test r[1] == 1
+    @test maxabsdiff(r[2], dense_dynamics(dl_N, dl_ones, dl_gates[1:1], dl_phases[1:1], dl_O, [1])) <= EXACT_ATOL
+    mktempdir() do dir
+      # Stop line: `(wall time)` at the stop gate, one line only (for the composed drivers,
+      # PP is not started after a deadline stop of the CAMPS part, so writes no line)
+      p = joinpath(dir, "dl.txt")
+      runf(time() - 1, dl_gates, dl_phases, dl_rec, p)
+      @test length(dl_stoplines(p)) == 1
+      @test occursin("stopped at gate $(dl_rec[1]) ", only(dl_stoplines(p))) &&
+            occursin("(wall time)", only(dl_stoplines(p)))
+      # Without a deadline stop, no line names the wall time
+      p = joinpath(dir, "inf.txt")
+      runf(Inf, dl_gates, dl_phases, dl_rec, p)
+      @test !isempty(dl_stoplines(p)) && !any(occursin("wall time"), dl_stoplines(p))
+      # The end of the circuit at the same record point as the deadline: the line names
+      # the end of the circuit (one layer, past deadline)
+      L = dl_rec[1]
+      p = joinpath(dir, "end.txt")
+      r = runf(time() - 1, dl_gates[1:L], dl_phases[1:L], [L], p)
       @test length(r[2]) == 2
-      @test maxabsdiff(r[2], full[2][1:2]) <= 1e-12
-      r[1] === nothing || @test r[1] == dl_rec[1]
-      # Every gate a record point: stops after gate 1
-      r = runf(time() - 1, dl_gates, dl_phases, nothing, nothing)
-      @test length(r[2]) == 2
-      r[1] === nothing || @test r[1] == 1
-      @test maxabsdiff(r[2], dense_dynamics(dl_N, dl_ones, dl_gates[1:1], dl_phases[1:1], dl_O, [1])) <= EXACT_ATOL
-      mktempdir() do dir
-        # Stop line: `(wall time)` at the stop gate, one line only (for the composed drivers,
-        # PP is not started after a deadline stop of the CAMPS part, so writes no line)
-        p = joinpath(dir, "dl.txt")
-        runf(time() - 1, dl_gates, dl_phases, dl_rec, p)
-        @test length(dl_stoplines(p)) == 1
-        @test occursin("stopped at gate $(dl_rec[1]) ", only(dl_stoplines(p))) &&
-              occursin("(wall time)", only(dl_stoplines(p)))
-        # Without a deadline stop, no line names the wall time
-        p = joinpath(dir, "inf.txt")
-        runf(Inf, dl_gates, dl_phases, dl_rec, p)
-        @test !isempty(dl_stoplines(p)) && !any(occursin("wall time"), dl_stoplines(p))
-        # The end of the circuit at the same record point as the deadline: the line names
-        # the end of the circuit (one layer, past deadline)
-        L = dl_rec[1]
-        p = joinpath(dir, "end.txt")
-        r = runf(time() - 1, dl_gates[1:L], dl_phases[1:L], [L], p)
-        @test length(r[2]) == 2
-        @test !isempty(dl_stoplines(p)) && all(x -> occursin("stopped at gate $L ", x) &&
-              occursin("end of circuit", x) && !occursin("wall time", x), dl_stoplines(p))
-      end
+      @test !isempty(dl_stoplines(p)) && all(x -> occursin("stopped at gate $L ", x) &&
+            occursin("end of circuit", x) && !occursin("wall time", x), dl_stoplines(p))
     end
   end
 
   # The PP continuation from a CAMPS state records its first record point after
   # `start_gate`, then stops
   @testset "deadline: pauliprop_circuit_dynamics (from a CAMPS state)" begin
-    if !has_deadline(pauliprop_circuit_dynamics)
-      @test_broken false                          # [gated: KIM pairs step 3]
-    else
-      for s0 in (5, dl_rec[1])
-        ψs, _ = evolve(computationalcamps(dl_N, dl_ones), s0, dl_gates, dl_phases)
-        pp_run(dl; le = dl_rec, out = nothing) = pauliprop_circuit_dynamics(ψs, s0, dl_gates, dl_phases,
-          0.0, typemax(Int), dl_O, out; layer_ends = le, dlkw(dl)...)
-        full = pp_run(:none)
-        for dl in (nothing, Inf)
-          @test pp_run(dl) == full
-        end
-        first_rp = dl_rec[findfirst(>(s0), dl_rec)]
-        s, evs = pp_run(time() - 1)
-        @test s == first_rp && length(evs) == 1 && maxabsdiff(evs, full[2][1:1]) <= 1e-12
-        s, evs = pp_run(time() - 1; le = nothing)
-        @test s == s0 + 1 && length(evs) == 1
-        mktempdir() do dir
-          p = joinpath(dir, "pp.txt")
-          pp_run(time() - 1; out = p)
-          @test occursin("stopped at gate $first_rp ", only(dl_stoplines(p))) &&
-                occursin("(wall time)", only(dl_stoplines(p)))
-        end
+    for s0 in (5, dl_rec[1])
+      ψs, _ = evolve(computationalcamps(dl_N, dl_ones), s0, dl_gates, dl_phases)
+      pp_run(dl; le = dl_rec, out = nothing) = pauliprop_circuit_dynamics(ψs, s0, dl_gates, dl_phases,
+        0.0, typemax(Int), dl_O, dl_out(out)...; layer_ends = le, dlkw(dl)...)
+      full = pp_run(:none)
+      for dl in (nothing, Inf)
+        @test pp_run(dl) == full
+      end
+      first_rp = dl_rec[findfirst(>(s0), dl_rec)]
+      s, evs = pp_run(time() - 1)
+      @test s == first_rp && length(evs) == 1 && maxabsdiff(evs, full[2][1:1]) <= 1e-12
+      s, evs = pp_run(time() - 1; le = nothing)
+      @test s == s0 + 1 && length(evs) == 1
+      mktempdir() do dir
+        p = joinpath(dir, "pp.txt")
+        pp_run(time() - 1; out = p)
+        @test occursin("stopped at gate $first_rp ", only(dl_stoplines(p))) &&
+              occursin("(wall time)", only(dl_stoplines(p)))
       end
     end
   end
 
   @testset "deadline: a budget met at the same record point is named, not the wall time" begin
-    if !(has_deadline(campssrc_circuit_dynamics) && has_deadline(mps_circuit_dynamics) &&
-         has_deadline(pauliprop_circuit_dynamics))
-      @test_broken false                          # [gated: KIM pairs step 3]
-    else
-      ψ0 = computationalcamps(dl_N, dl_ones)
-      _, _, nterms = pauliprop_circuit_dynamics(dl_ones, dl_gates, dl_phases, 0.0, typemax(Int), dl_O;
-        layer_ends = dl_rec, track = true)
-      Nmax = nterms[2]                            # reached at record point 1
-      @test Nmax >= 2                             # (Nmax = 1 would stop before any gate)
-      mktempdir() do dir
-        p = joinpath(dir, "src.txt")
-        _, s, = campssrc_circuit_dynamics(ψ0, dl_gates, dl_phases, srcpp_thl, dl_O, p;
-          layer_ends = dl_rec, χmax = 1, deadline = time() - 1)
-        @test s == dl_rec[1]
-        @test occursin("stopped at gate $s ", only(dl_stoplines(p))) && occursin("bond dim", only(dl_stoplines(p))) &&
-              !occursin("wall time", only(dl_stoplines(p)))
-        p = joinpath(dir, "mps.txt")
-        _, evs = mps_circuit_dynamics(basis_mps(dl_N, dl_ones), dl_gates, dl_phases, 1e-15, dl_O, p;
-          layer_ends = dl_rec, χmax = 1, deadline = time() - 1)
-        @test length(evs) == 2
-        @test occursin("bond dim", only(dl_stoplines(p))) && !occursin("wall time", only(dl_stoplines(p)))
-        p = joinpath(dir, "pp.txt")
-        s, evs = pauliprop_circuit_dynamics(dl_ones, dl_gates, dl_phases, 0.0, Nmax, dl_O, p;
-          layer_ends = dl_rec, deadline = time() - 1)
-        @test s == dl_rec[1] && length(evs) == 2
-        @test occursin("$Nmax", only(dl_stoplines(p))) && !occursin("wall time", only(dl_stoplines(p)))
-      end
+    ψ0 = computationalcamps(dl_N, dl_ones)
+    _, _, nterms = pauliprop_circuit_dynamics(dl_ones, dl_gates, dl_phases, 0.0, typemax(Int), dl_O;
+      layer_ends = dl_rec, track = true)
+    Nmax = nterms[2]                            # reached at record point 1
+    @test Nmax >= 2                             # (Nmax = 1 would stop before any gate)
+    mktempdir() do dir
+      p = joinpath(dir, "src.txt")
+      _, s, = campssrc_circuit_dynamics(ψ0, dl_gates, dl_phases, srcpp_thl, dl_O, p;
+        layer_ends = dl_rec, χmax = 1, deadline = time() - 1)
+      @test s == dl_rec[1]
+      @test occursin("stopped at gate $s ", only(dl_stoplines(p))) && occursin("bond dim", only(dl_stoplines(p))) &&
+            !occursin("wall time", only(dl_stoplines(p)))
+      p = joinpath(dir, "mps.txt")
+      _, evs = mps_circuit_dynamics(basis_mps(dl_N, dl_ones), dl_gates, dl_phases, 1e-15, dl_O, p;
+        layer_ends = dl_rec, χmax = 1, deadline = time() - 1)
+      @test length(evs) == 2
+      @test occursin("bond dim", only(dl_stoplines(p))) && !occursin("wall time", only(dl_stoplines(p)))
+      p = joinpath(dir, "pp.txt")
+      s, evs = pauliprop_circuit_dynamics(dl_ones, dl_gates, dl_phases, 0.0, Nmax, dl_O, p;
+        layer_ends = dl_rec, deadline = time() - 1)
+      @test s == dl_rec[1] && length(evs) == 2
+      @test occursin("$Nmax", only(dl_stoplines(p))) && !occursin("wall time", only(dl_stoplines(p)))
     end
   end
 
   @testset "deadline: composed drivers" begin
     # (a) campspp: the CAMPS part stops on the deadline at record point 1 (χ never reached),
     # so PP is not started: s = s_switch, PP lists hold only the hand-over entry, one stop line
-    if has_deadline(campspp_circuit_dynamics)
-      ψ0 = computationalcamps(dl_N, dl_ones)
-      evs, s, bds, nterms, avgw, avgc, s_switch, _ = campspp_circuit_dynamics(ψ0, 10^6, 0.0, typemax(Int),
-        dl_gates, dl_phases, dl_O; layer_ends = dl_rec, track = true, deadline = time() - 1)
-      @test s == s_switch == dl_rec[1] && length(evs) == 2 && length(bds) == 2
-      @test nterms == [length(dl_O)] && length(avgw) == length(avgc) == 1
-    else
-      @test_broken false                          # [gated: KIM pairs step 3]
-    end
+    ψ0 = computationalcamps(dl_N, dl_ones)
+    evs, s, bds, nterms, avgw, avgc, s_switch, _ = campspp_circuit_dynamics(ψ0, 10^6, 0.0, typemax(Int),
+      dl_gates, dl_phases, dl_O; layer_ends = dl_rec, track = true, deadline = time() - 1)
+    @test s == s_switch == dl_rec[1] && length(evs) == 2 && length(bds) == 2
+    @test nterms == [length(dl_O)] && length(avgw) == length(avgc) == 1
 
     # (b) campspp whose analytical CAMPS part switches inside layer 1 (doped XXZ, χ = 2):
     # it recorded nothing after t = 0, so PP starts, records record point 1 and stops there
@@ -1361,42 +1321,34 @@ end
     full = campspp_circuit_dynamics(ψ0, 2, 0.0, typemax(Int), cfg.gates, cfg.phases, O;
       layer_ends = le, track = true)
     @test full[7] < le[1]                         # premise: switch inside layer 1
-    if has_deadline(campspp_circuit_dynamics)
-      mktempdir() do dir
-        p = joinpath(dir, "campspp.txt")
-        evs, s, _, nterms, _, _, s_switch, _ = campspp_circuit_dynamics(ψ0, 2, 0.0, typemax(Int),
-          cfg.gates, cfg.phases, O, p; layer_ends = le, track = true, deadline = time() - 1)
-        @test s_switch == full[7] && s == le[1]
-        @test length(evs) == 2 && maxabsdiff(evs, full[1][1:2]) <= 1e-12
-        @test length(nterms) == 2                 # hand-over entry + record point 1
-        st = dl_stoplines(p)
-        @test length(st) == 2
-        @test occursin("stopped at gate $s_switch ", st[1]) && occursin("bond dim", st[1])
-        @test occursin("stopped at gate $(le[1]) ", st[2]) && occursin("(wall time)", st[2])
-      end
-    else
-      @test_broken false                          # [gated: KIM pairs step 3]
+    mktempdir() do dir
+      p = joinpath(dir, "campspp.txt")
+      evs, s, _, nterms, _, _, s_switch, _ = campspp_circuit_dynamics(ψ0, 2, 0.0, typemax(Int),
+        cfg.gates, cfg.phases, O, p; layer_ends = le, track = true, deadline = time() - 1)
+      @test s_switch == full[7] && s == le[1]
+      @test length(evs) == 2 && maxabsdiff(evs, full[1][1:2]) <= 1e-12
+      @test length(nterms) == 2                 # hand-over entry + record point 1
+      st = dl_stoplines(p)
+      @test length(st) == 2
+      @test occursin("stopped at gate $s_switch ", st[1]) && occursin("bond dim", st[1])
+      @test occursin("stopped at gate $(le[1]) ", st[2]) && occursin("(wall time)", st[2])
     end
 
     # (c) campssrcpp at χ = 1: the CAMPS part reaches χ at record point 1, where the deadline
     # has passed too, so PP is not started whatever the stop line says (it names the bond
     # dimension); without a deadline it does switch and run to the end
-    if has_campssrcpp() && has_deadline(campssrcpp_circuit_dynamics)
-      ψ0 = computationalcamps(dl_N, dl_ones)
-      r = srcpp_run(ψ0, 1, srcpp_thl, 0.0, typemax(Int), dl_gates, dl_phases, dl_O; layer_ends = dl_rec)
-      @test r.s_switch == dl_rec[1] && r.s == dl_M
-      mktempdir() do dir
-        p = joinpath(dir, "srcpp.txt")
-        evs, s, bds, nterms, avgw, avgc, s_switch = campssrcpp_circuit_dynamics(ψ0, 1, srcpp_thl, 0.0,
-          typemax(Int), dl_gates, dl_phases, dl_O, p; layer_ends = dl_rec, track = true, deadline = time() - 1)
-        @test s == s_switch == dl_rec[1]
-        @test length(evs) == 2 && maxabsdiff(evs, r.evs[1:2]) <= 1e-12 && length(bds) == 2
-        @test nterms == [length(dl_O)] && length(avgw) == length(avgc) == 1
-        @test occursin("stopped at gate $(dl_rec[1]) ", only(dl_stoplines(p))) &&
-              occursin("bond dim", only(dl_stoplines(p))) && !occursin("wall time", only(dl_stoplines(p)))
-      end
-    else
-      @test_broken false                          # [gated: KIM pairs step 3]
+    ψ0 = computationalcamps(dl_N, dl_ones)
+    r = srcpp_run(ψ0, 1, srcpp_thl, 0.0, typemax(Int), dl_gates, dl_phases, dl_O; layer_ends = dl_rec)
+    @test r.s_switch == dl_rec[1] && r.s == dl_M
+    mktempdir() do dir
+      p = joinpath(dir, "srcpp.txt")
+      evs, s, bds, nterms, avgw, avgc, s_switch = campssrcpp_circuit_dynamics(ψ0, 1, srcpp_thl, 0.0,
+        typemax(Int), dl_gates, dl_phases, dl_O, p; layer_ends = dl_rec, track = true, deadline = time() - 1)
+      @test s == s_switch == dl_rec[1]
+      @test length(evs) == 2 && maxabsdiff(evs, r.evs[1:2]) <= 1e-12 && length(bds) == 2
+      @test nterms == [length(dl_O)] && length(avgw) == length(avgc) == 1
+      @test occursin("stopped at gate $(dl_rec[1]) ", only(dl_stoplines(p))) &&
+            occursin("bond dim", only(dl_stoplines(p))) && !occursin("wall time", only(dl_stoplines(p)))
     end
   end
 end

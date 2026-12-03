@@ -496,10 +496,9 @@
 
   # -- KIM with a Y deviation (CONVENTIONS.md §2 "Kicked Ising", 2026-12-03; KIM pairs plan
   # step 2). The Y kick on qubit j is (Y_j, −(π/2 + ε_Y,j)/2). The spec circuit
-  # (KimSpec.jl) has the εY keyword; `kicked_ising_circuit(εZ, t, N; εY = 0)` is gated until
-  # step 3 adds it.
+  # (KimSpec.jl) has the εY keyword, as does `kicked_ising_circuit(εZ, t, N; εY = 0)`.
 
-  # Spec-side checks, ungated: the spec circuit's Y phases and two hand derivations on the
+  # Spec-side checks: the spec circuit's Y phases and two hand derivations on the
   # dense reference, which also serve as the references of the builder checks below.
   @testset "KIM spec circuit with ε_Y (dense hand pins)" begin
     # εY = 0 is the circuit without the keyword, bit for bit: −(π/2 + 0)/2 == −π/4
@@ -563,101 +562,95 @@
     return [gatestring(r, N) for r in rots], phases
   end
 
-  if has_kim_εY()
-    @testset "kicked_ising_circuit with εY: structure, N=$N" for N in (1, 2, 3, 5, 6)
-      t = 3
-      L = kim_spec_L(N)
-      bonds = kim_spec_bonds(N)
-      # Distinct values per qubit, and Z and Y deviations distinct from each other, so a
-      # shifted index or swapped deviations show
-      εZv = [0.1j - 0.037 for j in 1:N]
-      εYv = [-0.07j + 0.021 for j in 1:N]
-      rots, phases = kicked_ising_circuit(εZv, t, N; εY = εYv)
-      @test length(rots) == length(phases) == L * t
-      @test phases isa AbstractVector{Float64}
-      want = [[(:ZZ, b, -π/4) for b in bonds];
-              [(:Z, [j], -(π/2 + εZv[j]) / 2) for j in 1:N];
-              [(:Y, [j], -(π/2 + εYv[j]) / 2) for j in 1:N]]
-      ok_syms = true; ok_inds = true; ok_phases = true
-      for l in 1:t, (i, (sym, qs, ϕ)) in enumerate(want)
-        g = (l - 1) * L + i
-        ok_syms &= collect(rots[g].symbols) == (sym == :ZZ ? [:Z, :Z] : [sym])
-        ok_inds &= collect(rots[g].qinds) == qs
-        ok_phases &= isapprox(phases[g], ϕ; atol = 1e-14)
-      end
-      @test ok_syms
-      @test ok_inds
-      @test ok_phases
-      # Now both the Z and the Y angles are non-Clifford: 2N per layer
-      @test count(ϕ -> !isapprox(ϕ, -π/4; atol = 1e-12), phases) == 2N * t
-      # Negative check of the position check: with the deviations swapped it fails
-      rs, ps = kicked_ising_circuit(εYv, t, N; εY = εZv)
-      @test !all(isapprox(ps[(l - 1) * L + i], ϕ; atol = 1e-14)
-                 for l in 1:t for (i, (_, _, ϕ)) in enumerate(want))
+  @testset "kicked_ising_circuit with εY: structure, N=$N" for N in (1, 2, 3, 5, 6)
+    t = 3
+    L = kim_spec_L(N)
+    bonds = kim_spec_bonds(N)
+    # Distinct values per qubit, and Z and Y deviations distinct from each other, so a
+    # shifted index or swapped deviations show
+    εZv = [0.1j - 0.037 for j in 1:N]
+    εYv = [-0.07j + 0.021 for j in 1:N]
+    rots, phases = kicked_ising_circuit(εZv, t, N; εY = εYv)
+    @test length(rots) == length(phases) == L * t
+    @test phases isa AbstractVector{Float64}
+    want = [[(:ZZ, b, -π/4) for b in bonds];
+            [(:Z, [j], -(π/2 + εZv[j]) / 2) for j in 1:N];
+            [(:Y, [j], -(π/2 + εYv[j]) / 2) for j in 1:N]]
+    ok_syms = true; ok_inds = true; ok_phases = true
+    for l in 1:t, (i, (sym, qs, ϕ)) in enumerate(want)
+      g = (l - 1) * L + i
+      ok_syms &= collect(rots[g].symbols) == (sym == :ZZ ? [:Z, :Z] : [sym])
+      ok_inds &= collect(rots[g].qinds) == qs
+      ok_phases &= isapprox(phases[g], ϕ; atol = 1e-14)
+    end
+    @test ok_syms
+    @test ok_inds
+    @test ok_phases
+    # Now both the Z and the Y angles are non-Clifford: 2N per layer
+    @test count(ϕ -> !isapprox(ϕ, -π/4; atol = 1e-12), phases) == 2N * t
+    # Negative check of the position check: with the deviations swapped it fails
+    rs, ps = kicked_ising_circuit(εYv, t, N; εY = εZv)
+    @test !all(isapprox(ps[(l - 1) * L + i], ϕ; atol = 1e-14)
+               for l in 1:t for (i, (_, _, ϕ)) in enumerate(want))
 
-      # The builder's circuit is the spec circuit, gate by gate
-      strings, ph = kim_builder_circuit_y(εZv, t, N; εY = εYv)
-      spec_strings, spec_ph = kim_spec_circuit(εZv, t, N; εY = εYv)
-      @test strings == spec_strings
-      @test maxabsdiff(ph, spec_ph) <= 1e-14
+    # The builder's circuit is the spec circuit, gate by gate
+    strings, ph = kim_builder_circuit_y(εZv, t, N; εY = εYv)
+    spec_strings, spec_ph = kim_spec_circuit(εZv, t, N; εY = εYv)
+    @test strings == spec_strings
+    @test maxabsdiff(ph, spec_ph) <= 1e-14
 
-      # Number form = vector form with fill(·, N), for εY (and εZ alongside)
-      for εY in (0.0, 0.3, -0.11)
-        r1, p1 = kicked_ising_circuit(0.2, t, N; εY)
-        r2, p2 = kicked_ising_circuit(fill(0.2, N), t, N; εY = fill(εY, N))
-        @test [gatestring(r, N) for r in r1] == [gatestring(r, N) for r in r2]
-        @test [collect(r.qinds) for r in r1] == [collect(r.qinds) for r in r2]
-        @test p1 == p2
-      end
-
-      # εY = 0 is exactly the circuit without the keyword (bitwise phases), for number and
-      # vector εZ, and εY = 0 as an Int, a Float64 and a zero vector
-      for εZ in (0.0, 0.25, εZv), εY0 in (0, 0.0, zeros(N))
-        r0, p0 = kicked_ising_circuit(εZ, t, N)
-        r1, p1 = kicked_ising_circuit(εZ, t, N; εY = εY0)
-        @test [gatestring(r, N) for r in r0] == [gatestring(r, N) for r in r1]
-        @test [collect(r.qinds) for r in r0] == [collect(r.qinds) for r in r1]
-        @test p1 == p0
-        yidx = [(l - 1) * L + length(bonds) + N + j for l in 1:t for j in 1:N]   # the Y gates
-        @test all(==(-π/4), p1[yidx])
-      end
-
-      # Any other εY length is an ArgumentError whose message names εY
-      for bad in (fill(0.1, N - 1), fill(0.1, N + 1))
-        err = try
-          kicked_ising_circuit(0.1, t, N; εY = bad)
-          nothing
-        catch e
-          e
-        end
-        @test err isa ArgumentError
-        @test err isa ArgumentError && occursin("εY", sprint(showerror, err))
-      end
-      # … and a wrong εZ length is still refused with εY given
-      @test_throws ArgumentError kicked_ising_circuit(fill(0.1, N + 1), t, N; εY = 0.1)
-      @test kicked_ising_layerends(N, t) == [L * l for l in 1:t]
+    # Number form = vector form with fill(·, N), for εY (and εZ alongside)
+    for εY in (0.0, 0.3, -0.11)
+      r1, p1 = kicked_ising_circuit(0.2, t, N; εY)
+      r2, p2 = kicked_ising_circuit(fill(0.2, N), t, N; εY = fill(εY, N))
+      @test [gatestring(r, N) for r in r1] == [gatestring(r, N) for r in r2]
+      @test [collect(r.qinds) for r in r1] == [collect(r.qinds) for r in r2]
+      @test p1 == p2
     end
 
-    @testset "kicked_ising_circuit with εY: dense hand pins" begin
-      # The layer-1 Bloch vectors and the N = 1 two-layer profile derived above, on the
-      # builder's circuit
-      for N in 1:6
-        εYv = [0.07j - 0.25 for j in 1:N]
-        εZv = [0.11j - 0.3 for j in 1:N]
-        strings, phases = kim_builder_circuit_y(εZv, 1, N; εY = εYv)
-        ψ = DR.run_circuit(DR.basis_state(N, kim_neel(N)), strings, phases)
-        s = [isodd(j) ? 1.0 : -1.0 for j in 1:N]
-        @test maxabsdiff([DR.bloch(ψ, j)[3] for j in 1:N], -s .* sin.(εYv)) <= EXACT_ATOL
-      end
-      for (εZ, εY) in ((0.3, -0.2), (-0.15, 0.4))
-        strings, phases = kim_builder_circuit_y(εZ, 2, 1; εY)
-        @test maxabsdiff(kim_dense_profile(strings, phases, 1, 2)[:, 1],
-                         [1, -sin(εY), cos(εY)^2 * sin(εZ) + sin(εY)^2]) <= EXACT_ATOL
-      end
+    # εY = 0 is exactly the circuit without the keyword (bitwise phases), for number and
+    # vector εZ, and εY = 0 as an Int, a Float64 and a zero vector
+    for εZ in (0.0, 0.25, εZv), εY0 in (0, 0.0, zeros(N))
+      r0, p0 = kicked_ising_circuit(εZ, t, N)
+      r1, p1 = kicked_ising_circuit(εZ, t, N; εY = εY0)
+      @test [gatestring(r, N) for r in r0] == [gatestring(r, N) for r in r1]
+      @test [collect(r.qinds) for r in r0] == [collect(r.qinds) for r in r1]
+      @test p1 == p0
+      yidx = [(l - 1) * L + length(bonds) + N + j for l in 1:t for j in 1:N]   # the Y gates
+      @test all(==(-π/4), p1[yidx])
     end
-  else
-    @testset "kicked_ising_circuit with εY [gated: KIM pairs step 3]" begin
-      @test_broken false
+
+    # Any other εY length is an ArgumentError whose message names εY
+    for bad in (fill(0.1, N - 1), fill(0.1, N + 1))
+      err = try
+        kicked_ising_circuit(0.1, t, N; εY = bad)
+        nothing
+      catch e
+        e
+      end
+      @test err isa ArgumentError
+      @test err isa ArgumentError && occursin("εY", sprint(showerror, err))
+    end
+    # … and a wrong εZ length is still refused with εY given
+    @test_throws ArgumentError kicked_ising_circuit(fill(0.1, N + 1), t, N; εY = 0.1)
+    @test kicked_ising_layerends(N, t) == [L * l for l in 1:t]
+  end
+
+  @testset "kicked_ising_circuit with εY: dense hand pins" begin
+    # The layer-1 Bloch vectors and the N = 1 two-layer profile derived above, on the
+    # builder's circuit
+    for N in 1:6
+      εYv = [0.07j - 0.25 for j in 1:N]
+      εZv = [0.11j - 0.3 for j in 1:N]
+      strings, phases = kim_builder_circuit_y(εZv, 1, N; εY = εYv)
+      ψ = DR.run_circuit(DR.basis_state(N, kim_neel(N)), strings, phases)
+      s = [isodd(j) ? 1.0 : -1.0 for j in 1:N]
+      @test maxabsdiff([DR.bloch(ψ, j)[3] for j in 1:N], -s .* sin.(εYv)) <= EXACT_ATOL
+    end
+    for (εZ, εY) in ((0.3, -0.2), (-0.15, 0.4))
+      strings, phases = kim_builder_circuit_y(εZ, 2, 1; εY)
+      @test maxabsdiff(kim_dense_profile(strings, phases, 1, 2)[:, 1],
+                       [1, -sin(εY), cos(εY)^2 * sin(εZ) + sin(εY)^2]) <= EXACT_ATOL
     end
   end
 end
