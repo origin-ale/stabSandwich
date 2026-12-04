@@ -55,11 +55,17 @@
 #      (same values), the broadcast Y parity (as before the pairs plan; ε_Y = 0).
 #   9. Parallel runs: one run at -t 1, 2, 4 (all methods, two pairs, `:random`, samples = 3,
 #      binding budgets): every output file byte-identical across thread counts.
+#  10. `:campssrcpp` with campssrcpp_camps_thl = 1e-3, campssrcpp_crit = entangle,
+#      campssrcpp_strat = brickwork (the `:camps` settings at their defaults, which equal
+#      campssrcpp's defaults, so runs 1–9 can't tell the two sets apart): values, bond
+#      dimensions, PP counts and switches = the reference with these settings (truncating;
+#      same drivers on the same inputs, so 1e-10 still holds); premises: putting back any one
+#      of the three at the `:camps` value changes the bond dimensions or the values.
 #
 # Exact regime (§6, 1e-10): mps_thl = 1e-15; pp_thl = campspp_thl = campssrcpp_thl = 1e-14 (they
 # must be > 0: PP takes the Clifford gates as generic rotations, whose cos(π/2) ≈ 6e-17
 # branches only a positive threshold removes); camps_thl and campssrcpp_camps_thl at their
-# default 1e-12.
+# default 1e-12 (except campssrcpp_camps_thl in run 10).
 #
 # Not checked (the spec leaves them open): the threshold tag in the evs_kim_* names (only
 # that the full and profile files share it), the PW/PC, non-full and `_peak` resource files,
@@ -300,11 +306,14 @@ References of one run (deviation vectors εZv, εYv; observable `terms`) from th
 on the spec circuit, budgets not binding: per method a NamedTuple with `stopvals` (layer =>
 value that decides its budget stop), `res` (kind => Dict layer => value, as the `_full`
 resource files hold it) and `switch` (CAMPS-PP: the last CAMPS gate, n_gates if it never
-switched). `:campssrcpp` = campssrc with χmax = χ, then PP from its state (§2).
+switched). `:campssrcpp` = campssrc with χmax = χ and the CAMPS-part settings `srcpp_*`
+(the script's `campssrcpp_camps_thl`, `_crit`, `_strat`), then PP from its state (§2); its
+tuple also holds `evs`, the values at layers 0 … t_max.
 """
 function method_refs(εZv, εYv, terms; N, tmax, methods = METHODS_ALL, campspp_χ, campssrcpp_χ,
                      thl_pp = 1e-14, camps_thl = 1e-12, camps_crit = :chi3, camps_strat = :snake,
-                     mps_thl = 1e-15)
+                     mps_thl = 1e-15, srcpp_camps_thl = 1e-12, srcpp_crit = :chi3,
+                     srcpp_strat = :snake)
   g, ϕ = spec_rotations(εZv, εYv, tmax, N)
   L = kim_spec_L(N)
   le = [L * l for l in 1:tmax]
@@ -330,10 +339,10 @@ function method_refs(εZv, εYv, terms; N, tmax, methods = METHODS_ALL, campspp_
     out["campspp"] = composed(bds, nt, s_switch)
   end
   if "campssrcpp" in methods
-    ψs, s_switch, _, bds = campssrc_circuit_dynamics(computationalcamps(N, neel), g, ϕ, 1e-12, O;
-      criterion = :chi3, strategy = :snake, layer_ends = le, track = true, χmax = campssrcpp_χ)
-    _, _, nt = pauliprop_circuit_dynamics(ψs, s_switch, g, ϕ, thl_pp, big, O; layer_ends = le, track = true)
-    out["campssrcpp"] = composed(bds, nt, s_switch)
+    ψs, s_switch, evc, bds = campssrc_circuit_dynamics(computationalcamps(N, neel), g, ϕ, srcpp_camps_thl, O;
+      criterion = srcpp_crit, strategy = srcpp_strat, layer_ends = le, track = true, χmax = campssrcpp_χ)
+    _, evp, nt = pauliprop_circuit_dynamics(ψs, s_switch, g, ϕ, thl_pp, big, O; layer_ends = le, track = true)
+    out["campssrcpp"] = merge(composed(bds, nt, s_switch), (evs = Float64.(real.([evc; evp])),))
   end
   if "camps" in methods
     _, _, _, bds = campssrc_circuit_dynamics(computationalcamps(N, neel), g, ϕ, camps_thl, O;
@@ -1090,6 +1099,49 @@ if SLOW
       # No warm-up draw: the samples of eps_kim.txt are numbered from 1
       eb = block_rows(joinpath(dir, "threads_1", "eps_kim.txt"))
       @test length(eb) == 2 && all([row[1] for row in rows] == 1:3 for (_, rows) in eb)
+    end
+
+    # 10. The CAMPS-part settings of :campssrcpp (§2 "Methods") reach campssrc. The expected
+    # values come from the same drivers with these settings (truncating, so not dense); the
+    # check named "per-run values = dense" compares with them here.
+    @testset "10. campssrcpp_camps_thl, _crit, _strat" begin
+      ps10, t10 = [(0.0, 0.3), (0.2, 0.3)], 6
+      set10 = (srcpp_camps_thl = 1e-3, srcpp_crit = :entangle, srcpp_strat = :brickwork)
+      ref10(; kw...) = Dict(p => method_refs(deviations(:uniform, 1, p, N)..., Z14; N, tmax = t10,
+        methods = ["campssrcpp"], campspp_χ = CAMPSPP_χ, campssrcpp_χ = CAMPSSRCPP_χ, set10..., kw...)["campssrcpp"]
+        for p in ps10)
+      want = ref10()
+      differs(a, b) = a.switch != b.switch || a.res != b.res || maxabsdiff(a.evs, b.evs) > 1e-6
+      @testset "premises" begin
+        # A script that passes the :camps setting (here its default) for any one of the three
+        for kw in ((srcpp_camps_thl = 1e-12,), (srcpp_crit = :chi3,), (srcpp_strat = :snake,),
+                   (srcpp_camps_thl = 1e-12, srcpp_crit = :chi3, srcpp_strat = :snake))
+          other = ref10(; kw...)
+          @test any(differs(want[p], other[p]) for p in ps10)
+        end
+        @test all(L <= want[p].switch < L * t10 for p in ps10)   # switches mid-run: PP part runs
+        @test all(length(want[p].evs) == t10 + 1 for p in ps10)
+      end
+      script_group("10. script run") do
+        out = joinpath(dir, "srcpp_settings")
+        code, so, err = run_script(SCRIPT, "N=$N", "t_max=$t10", "methods=campssrcpp", pair_args(ps10)...,
+          "campssrcpp_χ=$CAMPSSRCPP_χ", "campssrcpp_thl=1e-14", "campssrcpp_Pmax=1000000000",
+          "campssrcpp_camps_thl=1e-3", "campssrcpp_crit=entangle", "campssrcpp_strat=brickwork",
+          "outdir=$out")
+        @test code == 0
+        code == 0 || (@info "Dynamics_kim.jl (campssrcpp settings) failed" so err; return)
+        checks, _ = check_run(out; methods = ["campssrcpp"], pairs = ps10, samples = 1, obs_hdr = "P = Z1 Z4",
+          ev = "⟨P⟩", dense = (i, p) -> want[p].evs, stops = (m, p, r) -> (t10, 0), tmax = t10)
+        merge!(checks, check_switch(out, "campssrcpp", ps10, 1, L * t10,
+          (p, r) -> switch_want(want[p], t10)))
+        for k in ("bd", "NP")
+          fr = full_runs(joinpath(out, "resources_kim_$(k)_full_campssrcpp.txt"))
+          checks["campssrcpp: resources_kim_$(k)_full = reference"] = fr !== nothing &&
+            [b[1] for b in fr] == pairkey.(ps10) && all(length(rs) == 1 &&
+              layerdict(rs[1][2], round.(Int, rs[1][3])) == want[p].res[k] for ((_, rs), p) in zip(fr, ps10))
+        end
+        test_checks(checks)
+      end
     end
   end
 end

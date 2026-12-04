@@ -148,6 +148,27 @@ function src_trace(T, N, ones, gates, phases, thl, rec, crit, strat)
   return out
 end
 
+"""
+A deadline that passes at its (k+1)-th comparison with `time()`: a deterministic stand-in for
+a deadline that passes mid-run (§2 compares `time() ≥ deadline`). Every comparison counts,
+and once passed it stays passed, as a real deadline does. Both argument orders and both
+strictnesses are defined, so the tests don't depend on how a driver writes the comparison;
+`n[]` counts the comparisons made.
+"""
+struct FlipDL <: Real
+  n::Base.RefValue{Int}
+  k::Int
+end
+FlipDL(k::Int) = FlipDL(Ref(0), k)
+flipdl_passed!(d::FlipDL) = (d.n[] += 1) > d.k
+Base.:<=(d::FlipDL, x::Real) = flipdl_passed!(d)        # time() ≥ d
+Base.:>=(x::Real, d::FlipDL) = flipdl_passed!(d)
+Base.:<(x::Real, d::FlipDL) = !flipdl_passed!(d)        # time() < d
+Base.:>(d::FlipDL, x::Real) = !flipdl_passed!(d)
+Base.isfinite(::FlipDL) = true
+Base.isinf(::FlipDL) = false
+Base.isnan(::FlipDL) = false
+
 @testset "TimeEvolution" begin
   @testset "the doped configuration is really affected by the doping" begin
     cfg = small_configs()[1]
@@ -1119,6 +1140,31 @@ end
     @test nseen >= 1
   end
 
+  # §2 "Neither part normalises": with a truncating camps_thl the switch state has norm < 1,
+  # and PP evaluates on it as it is. (Every other call here uses camps_thl ≤ 1e-11, where the
+  # norm is 1 to rounding, so a normalising driver would pass them.) KIM N = 6, 3 layers,
+  # (ε_Z, ε_Y) = (0.3, −0.2), χ = 2: switch at layer 1 with camps_thl = 0.2.
+  @testset "campssrcpp: neither part normalises (truncating camps_thl)" begin
+    N, t = 6, 3
+    gates, phases = kim_pp_circuit(0.3, t, N; εY = -0.2)
+    rec = [kim_spec_L(N) * l for l in 1:t]
+    ones, O = kim_neel(N), kp_obs(N)
+    ψ0 = computationalcamps(N, ones)
+    camps_thl = 0.2
+    ψs, s_switch, = campssrc_circuit_dynamics(ψ0, gates, phases, camps_thl, O; layer_ends = rec, χmax = 2)
+    @test 0 < s_switch < rec[end]                           # premise: PP records something
+    @test abs(norm(ψs)^2 - 1) > 0.1                          # premise: the switch state is not normalised
+    want = srcpp_reference(ψ0, 2, camps_thl, 0.0, typemax(Int), gates, phases, O; layer_ends = rec)
+    @test want.s_switch == s_switch
+    # Negative: values of a normalised switch state (PP's values divided by norm², since PP's
+    # values are linear in |ψ⟩⟨ψ|) differ from the reference's
+    npp = length(want.evs) - length(want.bonddims)
+    @test npp >= 1
+    pp_vals = want.evs[end-npp+1:end]
+    @test maxabsdiff(pp_vals, pp_vals ./ norm(ψs)^2) > 1e-2
+    @test same_srcpp(srcpp_run(ψ0, 2, camps_thl, 0.0, typemax(Int), gates, phases, O; layer_ends = rec), want)
+  end
+
   @testset "campssrcpp_circuit_dynamics: output file" begin
     cfg = srcpp_cfgs[1]
     (; N, ones, gates, phases, O, rec) = cfg
@@ -1252,6 +1298,45 @@ end
     end
   end
 
+  # A deadline that passes mid-run (FlipDL: passes at its (k+1)-th comparison). Not assumed:
+  # how many comparisons a driver makes per record point. Checked for every k: the run
+  # stops at a record point n ≥ 1 with the unlimited run's values up to there; a stop
+  # before the end names the wall time; later deadlines never stop earlier; and some k
+  # stops strictly inside the run (record point 2 of 3). k goes up to 2t + 2, enough for
+  # up to two comparisons per record point.
+  @testset "deadline: FlipDL passes at its (k+1)-th comparison" begin
+    d = FlipDL(2)
+    @test [time() >= d for _ in 1:4] == [false, false, true, true] && d.n[] == 4
+    d = FlipDL(1)
+    @test [time() < d for _ in 1:3] == [true, false, false] && d.n[] == 3
+    @test time() >= FlipDL(0)
+  end
+
+  @testset "deadline passing mid-run: $name" for (name, f, runf) in dl_runners
+    full = runf(:none, dl_gates, dl_phases, dl_rec, nothing)
+    ns = Int[]
+    mktempdir() do dir
+      for k in 0:(2 * dl_t + 2)
+        p = joinpath(dir, "k$k.txt")
+        r = runf(FlipDL(k), dl_gates, dl_phases, dl_rec, p)
+        n = length(r[2]) - 1                     # record points after t = 0
+        push!(ns, n)
+        @test 1 <= n <= dl_t
+        @test maxabsdiff(r[2], full[2][1:n+1]) <= 1e-12
+        r[1] === nothing || @test r[1] == dl_rec[n]
+        st = dl_stoplines(p)
+        @test !isempty(st)
+        if n < dl_t
+          @test occursin("stopped at gate $(dl_rec[n]) ", last(st)) && occursin("(wall time)", last(st))
+        else
+          @test !any(occursin("wall time"), st)
+        end
+      end
+    end
+    @test issorted(ns) && first(ns) == 1 && last(ns) == dl_t
+    @test any(1 < n < dl_t for n in ns)          # a deadline that passes mid-run
+  end
+
   # The PP continuation from a CAMPS state records its first record point after
   # `start_gate`, then stops
   @testset "deadline: pauliprop_circuit_dynamics (from a CAMPS state)" begin
@@ -1311,6 +1396,13 @@ end
       dl_gates, dl_phases, dl_O; layer_ends = dl_rec, track = true, deadline = time() - 1)
     @test s == s_switch == dl_rec[1] && length(evs) == 2 && length(bds) == 2
     @test nterms == [length(dl_O)] && length(avgw) == length(avgc) == 1
+    # The hand-over entry is the one PP gives before any gate (the observable itself, as
+    # when the CAMPS part reaches the end): from PP alone on the basis state, which for
+    # dl_O = Z_1 + 0.5·X_2 Y_3 is mean weight (1 + 2)/2 = 1.5, mean |c| (1 + 0.5)/2 = 0.75
+    _, _, nt0, avgw0, avgc0 = pauliprop_circuit_dynamics(dl_ones, dl_gates, dl_phases, 0.0, typemax(Int),
+      dl_O; layer_ends = dl_rec, track = true)
+    @test nt0[1] == 2 && avgw0[1] == 1.5 && avgc0[1] == 0.75
+    @test avgw == avgw0[1:1] && avgc == avgc0[1:1]
 
     # (b) campspp whose analytical CAMPS part switches inside layer 1 (doped XXZ, χ = 2):
     # it recorded nothing after t = 0, so PP starts, records record point 1 and stops there
@@ -1347,8 +1439,89 @@ end
       @test s == s_switch == dl_rec[1]
       @test length(evs) == 2 && maxabsdiff(evs, r.evs[1:2]) <= 1e-12 && length(bds) == 2
       @test nterms == [length(dl_O)] && length(avgw) == length(avgc) == 1
+      # The hand-over entry: the unlimited run's (and (a)'s 1.5, 0.75)
+      @test avgw == r.avgweights[1:1] == avgw0[1:1] && avgc == r.avgcoeffs[1:1] == avgc0[1:1]
       @test occursin("stopped at gate $(dl_rec[1]) ", only(dl_stoplines(p))) &&
             occursin("bond dim", only(dl_stoplines(p))) && !occursin("wall time", only(dl_stoplines(p)))
     end
+  end
+
+  # A deadline that passes after the hand-over (FlipDL, as above): the PP part checks it at
+  # its own record points and stops there (§2 "Composed drivers and the deadline"). For
+  # every k: values, bond dimensions and PP lists are the unlimited run's up to the stop;
+  # each record point after t = 0 is recorded by exactly one part (campssrcpp); the switch
+  # is the unlimited run's unless the CAMPS part stopped first (then s_switch = s); a stop
+  # before the end names the wall time on the last stop line, after the CAMPS part's own
+  # line if PP started. Some k must stop inside the PP part (a PP part that ignores the
+  # deadline runs to the end of the circuit).
+  @testset "deadline passing mid-run: composed drivers, PP part stops on it" begin
+    ψ0 = computationalcamps(dl_N, dl_ones)
+    prefix(a, b) = length(a) <= length(b) && maxabsdiff(a, b[1:length(a)]) <= 1e-12
+
+    # campssrcpp, χ = 2: switches at record point 1 (layer end), PP records 2 and 3
+    full = srcpp_run(ψ0, 2, srcpp_thl, 0.0, typemax(Int), dl_gates, dl_phases, dl_O; layer_ends = dl_rec)
+    @test full.s_switch == dl_rec[1] && full.s == dl_M
+    seen = Tuple{Int, Int}[]
+    mktempdir() do dir
+      for k in 0:(2 * dl_t + 2)
+        p = joinpath(dir, "srcpp$k.txt")
+        got = srcpp_run(ψ0, 2, srcpp_thl, 0.0, typemax(Int), dl_gates, dl_phases, dl_O, p;
+          layer_ends = dl_rec, deadline = FlipDL(k))
+        n = length(got.evs) - 1
+        push!(seen, (got.s_switch, got.s))
+        @test 1 <= n <= dl_t && got.s == dl_rec[n]
+        @test prefix(got.evs, full.evs)
+        @test got.s_switch == min(full.s_switch, got.s)
+        @test got.bonddims == full.bonddims[1:length(got.bonddims)]
+        @test got.nterms == full.nterms[1:length(got.nterms)]
+        @test prefix(got.avgweights, full.avgweights) && prefix(got.avgcoeffs, full.avgcoeffs)
+        @test (length(got.bonddims) - 1) + (length(got.nterms) - 1) == n
+        st = dl_stoplines(p)
+        @test length(st) == (got.s > got.s_switch ? 2 : 1)
+        got.s > got.s_switch && @test occursin("stopped at gate $(got.s_switch) ", st[1]) &&
+                                      occursin("bond dim", st[1])
+        if got.s == got.s_switch == full.s_switch
+          # χ and the deadline met at the same record point: the line names χ (§2 "Stop line
+          # with a deadline"), and PP is not started all the same
+          @test occursin("stopped at gate $(got.s) ", only(st)) && occursin("bond dim", only(st)) &&
+                !occursin("wall time", only(st))
+        elseif got.s < dl_M
+          @test occursin("stopped at gate $(got.s) ", last(st)) && occursin("(wall time)", last(st))
+        end
+      end
+    end
+    @test issorted(last.(seen)) && last(seen) == (full.s_switch, dl_M)
+    @test any(full.s_switch < s < dl_M for (_, s) in seen)     # PP stopped on the deadline
+
+    # campspp (analytical CAMPS part), χ = 2: switches inside layer 2, so PP takes over
+    # between record points 1 and 2 and stops on the deadline at record point 2
+    fullc = campspp_circuit_dynamics(ψ0, 2, 0.0, typemax(Int), dl_gates, dl_phases, dl_O;
+      layer_ends = dl_rec, track = true)
+    sw = fullc[7]
+    @test dl_rec[1] < sw < dl_rec[2] && fullc[2] == dl_M          # premise
+    seenc = Tuple{Int, Int}[]
+    mktempdir() do dir
+      for k in 0:(2 * dl_t + 2)
+        p = joinpath(dir, "campspp$k.txt")
+        evs, s, _, nterms, avgw, avgc, s_switch, _ = campspp_circuit_dynamics(ψ0, 2, 0.0, typemax(Int),
+          dl_gates, dl_phases, dl_O, p; layer_ends = dl_rec, track = true, deadline = FlipDL(k))
+        n = length(evs) - 1
+        push!(seenc, (s_switch, s))
+        @test 1 <= n <= dl_t && s == dl_rec[n]
+        @test prefix(evs, fullc[1])
+        @test s_switch == min(sw, s)
+        @test nterms == fullc[4][1:length(nterms)]
+        @test prefix(avgw, fullc[5]) && prefix(avgc, fullc[6])
+        st = dl_stoplines(p)
+        @test length(st) == (s > s_switch ? 2 : 1)
+        s > s_switch && @test occursin("stopped at gate $s_switch ", st[1]) && occursin("bond dim", st[1])
+        if s < dl_M
+          @test occursin("stopped at gate $s ", last(st)) && occursin("(wall time)", last(st))
+        end
+      end
+    end
+    @test issorted(last.(seenc)) && last(seenc) == (sw, dl_M)
+    @test (dl_rec[1], dl_rec[1]) in seenc                     # CAMPS part stopped first: no PP
+    @test (sw, dl_rec[2]) in seenc                            # hand-over in layer 2, PP stops at 2
   end
 end
