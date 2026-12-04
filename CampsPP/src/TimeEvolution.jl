@@ -294,7 +294,7 @@ function pp_part(ψ_switch, s_switch, dl_hit, gates, phases, thl, Nmax, obs, out
     showprogress = showprogress, layer_ends = layer_ends, track = track, deadline = deadline)
 end
 
-"""```campssrcpp_circuit_dynamics(ψ, χ, camps_thl, thl, Nmax, gates, phases, obs[, output]; criterion = :entangle, strategy = :brickwork, showprogress = false, layer_ends = nothing, track = false, deadline = nothing)```
+"""```campssrcpp_circuit_dynamics(ψ, χ, camps_thl, thl, Nmax, gates, phases, obs[, output]; criterion = :entangle, strategy = :brickwork, showprogress = false, layer_ends = nothing, track = false, hardcap = false, deadline = nothing)```
 
 CAMPS-PP whose CAMPS part is ```campssrc_circuit_dynamics``` (SVD apply of non-Clifford \
 gates with threshold ```camps_thl```, layer-end search disentangler with ```criterion``` \
@@ -304,8 +304,10 @@ with campssrc and ```χmax = χ```, so the switch is at the first record point a
 at which the bond dimension, measured after the layer-end disentangler, is ≥ ```χ``` (an \
 integer ≥ 1); then ```pauliprop_circuit_dynamics``` (threshold ```thl```, budget \
 ```Nmax```) continues from the campssrc state, not normalised, at gate ```s_switch + 1```. \
-Recording, ```output``` (both parts write to it) and ```deadline``` as described at the \
-top of this section (in TimeEvolution.jl); ```layer_ends```, ```showprogress``` and \
+With ```hardcap = true``` (passed to campssrc) it can also switch after a gate inside a \
+layer at which the bond dimension is still ≥ ```χ``` after the hard-cap disentangler; PP's \
+first record point is then the end of that layer. Recording, ```output``` (both parts \
+write to it) and ```deadline``` as described at the top of this section (in TimeEvolution.jl); ```layer_ends```, ```showprogress``` and \
 ```deadline``` go to both parts. PP is not started if the deadline had passed at the CAMPS \
 part's last record point after t = 0.
 
@@ -330,12 +332,13 @@ strategy = :brickwork,
 showprogress = false,
 layer_ends = nothing,
 track = false,
+hardcap = false,
 deadline = nothing)
   hit = Ref(false)
   camps_out = campssrc_circuit_dynamics(
     ψ_ext, gates, phases, camps_thl, obs, output;
     criterion = criterion, strategy = strategy, showprogress = showprogress,
-    layer_ends = layer_ends, track = track, χmax = χ, deadline = deadline,
+    layer_ends = layer_ends, track = track, χmax = χ, hardcap = hardcap, deadline = deadline,
     deadline_hit = hit)
   ψ_switch, s_switch, evs_camps = camps_out
 
@@ -365,11 +368,12 @@ strategy = :brickwork,
 showprogress = false,
 layer_ends = nothing,
 track = false,
+hardcap = false,
 deadline = nothing)
   return campssrcpp_circuit_dynamics(
     ψ_ext, χ, camps_thl, thl, Nmax, gates, phases, obs, nothing;
     criterion = criterion, strategy = strategy, showprogress = showprogress,
-    layer_ends = layer_ends, track = track, deadline = deadline)
+    layer_ends = layer_ends, track = track, hardcap = hardcap, deadline = deadline)
 end
 
 """```camps_circuit_dynamics(ψ, gates, phases, χ, obs[, output]; showprogress = false, k = 0, layer_ends = nothing, track = false, deadline = nothing)```
@@ -464,7 +468,7 @@ deadline_hit = nothing)
   return ψ, k, i, evs_camps
 end
 
-"""```campssrc_circuit_dynamics(ψ, gates, phases, thl, obs[, output]; criterion = :entangle, strategy = :brickwork, showprogress = false, layer_ends = nothing, track = false, χmax = nothing, deadline = nothing)```
+"""```campssrc_circuit_dynamics(ψ, gates, phases, thl, obs[, output]; criterion = :entangle, strategy = :brickwork, showprogress = false, layer_ends = nothing, track = false, χmax = nothing, hardcap = false, deadline = nothing)```
 
 CAMPS without analytical (per-gate) disentangling: non-Clifford gates go straight into the MPS
 with SVD truncation, while the search disentangler still runs at layer ends until truncation
@@ -478,6 +482,15 @@ dimension (measured after the layer-end disentangler) is ≥ `χmax`; that value
 the default `nothing` it runs to the end of the circuit. `deadline` is checked where `χmax` is (see
 the top of this section). Returns `(ψ, i, evs)`, plus the bond dimension at each record point if
 `track`; `i` is the last gate applied.
+
+With `hardcap = true` (needs an integer `χmax`), χmax also bounds the bond dimension between
+record points (test/CONVENTIONS.md §2 "Hard cap"): after every gate that is not a record point
+at which the bond dimension is ≥ `χmax`, the same layer-end disentangler runs once (unless the run
+is flagged as truncated), and if the bond dimension is still ≥ `χmax` the run stops after that
+gate. Nothing is recorded for the stop gate (its layer is left unrecorded), `i` is the stop gate
+and the returned state is the one after that disentangler. The deadline is still checked only at
+record points. `hardcap = true` without `χmax`, or a `hardcap` that is not a `Bool`, raises
+`ArgumentError`; `hardcap = false` is the behaviour without the keyword.
 
 !!! warning
     For thl ≲ 1e-13 the truncation flag is unreliable: the rounding drift of the norm (about
@@ -496,12 +509,13 @@ showprogress = false,
 layer_ends = nothing,
 track = false,
 χmax = nothing,
+hardcap = false,
 deadline = nothing)
   return campssrc_circuit_dynamics(
     ψ_ext, gates, phases, thl, obs, nothing;
     criterion = criterion, strategy = strategy,
     showprogress = showprogress, layer_ends = layer_ends, track = track, χmax = χmax,
-    deadline = deadline)
+    hardcap = hardcap, deadline = deadline)
 end
 
 function campssrc_circuit_dynamics(
@@ -517,8 +531,14 @@ showprogress = false,
 layer_ends = nothing,
 track = false,
 χmax = nothing,
+hardcap = false,
 deadline = nothing,
 deadline_hit = nothing)
+
+  hardcap isa Bool ||
+    throw(ArgumentError("hardcap must be a Bool, got $(repr(hardcap))"))
+  hardcap && isnothing(χmax) &&
+    throw(ArgumentError("hardcap = true needs an integer χmax, got χmax = nothing"))
 
   ψ = deepcopy(ψ_ext)
   N = nqubits_state(ψ)
@@ -555,7 +575,8 @@ deadline_hit = nothing)
       truncated = true
     end
 
-    if isnothing(layer_ends) || i == layer_ends[layer] # Works because || short circuits
+    # Gates after the last layer end are not record points
+    if isnothing(layer_ends) || (layer <= length(layer_ends) && i == layer_ends[layer])
       append_expectation!(evs_camps, output, ψ, obs_mt, layer)
       truncated || layer_disentangle!(ψ, layer_de)
       track && push!(bonddims, DisentangleCAMPS.bonddim(ψ))
@@ -565,6 +586,11 @@ deadline_hit = nothing)
         stopped = true
       end
       dl_hit = deadline_passed(deadline)
+    elseif hardcap && DisentangleCAMPS.bonddim(ψ) >= χmax
+      # Hard cap between record points: disentangle once (unless truncated), then stop
+      # after this gate if still ≥ χmax. Nothing is recorded for this gate.
+      truncated || layer_disentangle!(ψ, layer_de)
+      DisentangleCAMPS.bonddim(ψ) >= χmax && (stopped = true)
     end
 
     showprogress && log_progress!(progress, i, "bond dim." => DisentangleCAMPS.bonddim(ψ))

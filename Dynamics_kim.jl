@@ -60,7 +60,7 @@ params = @parameters begin
   # Wall time per run (s), from when the run starts executing; Inf = no limit. Checked at
   # layer ends only, so a run can overshoot by one layer's work. A run stopped on it is kept
   # (s = 2 in layers_kim_<m>.txt)
-  run_walltime = 7000 # Finish all 125 default all-method runs by Monday, starting job on Friday
+  run_walltime = 7000.0 # Finish all 125 default all-method runs by Monday, starting job on Friday
 
   # CAMPS-PP with the search disentangler (campssrc, then PP)
   campssrcpp_χ = 16 # Bond dimension (after the layer-end disentangler) that triggers PP
@@ -69,6 +69,10 @@ params = @parameters begin
   campssrcpp_strat = :snake # Disentangler strategy of the CAMPS part (:snake or :brickwork)
   campssrcpp_thl = 1e-10 # Threshold for truncation during PP (> 0)
   campssrcpp_Pmax = 100_000 # Budget: stop once PP has ≥ this many Pauli strings
+  # Hard cap: campssrcpp_χ also bounds the bond dimension inside a layer. After a gate that
+  # brings it to ≥ campssrcpp_χ, the layer-end disentangler runs once; if the bond dimension
+  # is still ≥ campssrcpp_χ, PP takes over from the next gate (switch inside the layer)
+  campssrcpp_hardcap = true
 
   # CAMPS-PP (sandwich, ie. s-)
   campspp_χ = 16 # s-CAMPS bond dimension that triggers s-PP
@@ -297,7 +301,7 @@ function run_method(m, p, i)
       evs, tstop, bds, nps, pws, pcs, s_switch = campssrcpp_circuit_dynamics(ψ, campssrcpp_χ,
         campssrcpp_camps_thl, campssrcpp_thl, B, gates, phases, obs, nothing;
         criterion = campssrcpp_crit, strategy = campssrcpp_strat, layer_ends = layer_ends,
-        track = true, deadline = deadline)
+        hardcap = campssrcpp_hardcap, track = true, deadline = deadline)
       switch = (s_switch, tstop)
     else
       evs, tstop, bds, nps, pws, pcs, s_switch, k_switch = campspp_circuit_dynamics(ψ,
