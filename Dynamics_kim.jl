@@ -40,9 +40,10 @@ params = @parameters begin
 
   # Pairs (ε_Y, ε_Z), zipped (pair p = (εYs[p], εZs[p])), run in the order given; equal
   # lengths, no pair twice. ε_Z: deviation of the Z kicks from the Clifford point; ε_Y:
-  # deviation of the Y kicks from the self-dual point (default 0 for every pair)
-  εZs = [0.0, 0.01, 0.02, 0.05]
-  εYs = zeros(length(εZs))
+  # deviation of the Y kicks from the self-dual point. Default: the 5×5 grid
+  # ε_Y, ε_Z ∈ {0, π/128, π/64, 3π/128, π/32}, ε_Y outer, ε_Z inner
+  εZs = π/128 .* [0, 1, 2, 3, 4, 0, 1, 2, 3, 4, 0, 1, 2, 3, 4, 0, 1, 2, 3, 4, 0, 1, 2, 3, 4]
+  εYs = π/128 .* [0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4]
   # Observable: :string (the Pauli string P of obs_sites, obs_paulis) or :parities
   # (X^⊗N + Y^⊗N + Z^⊗N; obs_sites and obs_paulis unused)
   observable = :string
@@ -59,7 +60,7 @@ params = @parameters begin
   # Wall time per run (s), from when the run starts executing; Inf = no limit. Checked at
   # layer ends only, so a run can overshoot by one layer's work. A run stopped on it is kept
   # (s = 2 in layers_kim_<m>.txt)
-  run_walltime = Inf
+  run_walltime = 7000 # Finish all 125 default all-method runs by Monday, starting job on Friday
 
   # CAMPS-PP with the search disentangler (campssrc, then PP)
   campssrcpp_χ = 16 # Bond dimension (after the layer-end disentangler) that triggers PP
