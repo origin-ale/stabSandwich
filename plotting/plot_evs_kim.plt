@@ -8,9 +8,12 @@
 #         that folder; run=<id> picks another, see run.plt)
 # method  method tag in the file name (default "pp")
 # thl     exponent suffix of the file name (default "10", i.e. thl 1e-10)
+# ymin, ymax  y range (defaults: [-3.3:3.3] for the parity sum, [-1.1:1.1] for a
+#         string; give one or both, a missing end keeps its default)
 # Output: EVs_kim_<method>_<thl>.png in output/plots/<run id>.
 #   gnuplot -e "dir='output/Dynamics_kim_N16'" plotting/plot_evs_kim.plt
 #   gnuplot -e "obs='parities'" plotting/plot_evs_kim.plt
+#   gnuplot -e "obs='parities'; thl='4'; ymin=0.7; ymax=1.02" plotting/plot_evs_kim.plt
 if (!exists("obs")) { obs = "string" }
 datadir = (obs eq "parities") ? "output/Dynamics_kim_parities" : "output/Dynamics_kim"
 load "plotting/run.plt"
@@ -39,12 +42,15 @@ set xlabel "Layer"
 plabel = system(sprintf("grep -a -m1 '^# Cycle' '%s' | sed -n 's/.*, P = \\([^;]*\\);.*/\\1/p'", input))
 if (strlen(plabel) == 0) {
   set ylabel "⟨X^{⊗N} + Y^{⊗N} + Z^{⊗N}⟩"
-  set yrange [-3.3:3.3]
+  ylo = -3.3; yhi = 3.3
 } else {
   if (strlen(plabel) <= 24) { set ylabel "⟨".plabel."⟩" } \
   else { set ylabel sprintf("⟨P⟩, %d-site string", words(plabel)) }
-  set yrange [-1.1:1.1]
+  ylo = -1.1; yhi = 1.1
 }
+if (exists("ymin")) { ylo = ymin }
+if (exists("ymax")) { yhi = ymax }
+set yrange [ylo:yhi]
 set xrange [0:*]
 set autoscale xfixmax
 set key outside right title "(ε_Y, ε_Z)"
