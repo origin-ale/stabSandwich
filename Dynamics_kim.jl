@@ -33,7 +33,7 @@ params = @parameters begin
   # :mps (MPS), :pp (PP)
   methods = [:campssrcpp, :pp]
 
-  N = 46 # System size (periodic chain)
+  N = 16 # System size (periodic chain)
   # Layer cap: a run that never reaches its budget stops after t_max layers. Needed
   # because at (ε_Y, ε_Z) = (0, 0) PP keeps one Pauli string and CAMPS-PP never switches.
   t_max = 2N
@@ -41,7 +41,7 @@ params = @parameters begin
   # Pairs (ε_Y, ε_Z), zipped (pair p = (εYs[p], εZs[p])), run in the order given; equal
   # lengths, no pair twice. ε_Z: deviation of the Z kicks from the Clifford point; ε_Y:
   # deviation of the Y kicks from the self-dual point (default 0 for every pair)
-  εZs = [0.0, 0.01, 0.02, 0.05, 0.1, 0.2]
+  εZs = [0.0, 0.01, 0.02, 0.05]
   εYs = zeros(length(εZs))
   # Observable: :string (the Pauli string P of obs_sites, obs_paulis) or :parities
   # (X^⊗N + Y^⊗N + Z^⊗N; obs_sites and obs_paulis unused)
