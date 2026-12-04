@@ -46,7 +46,7 @@ params = @parameters begin
   εYs = π/128 .* [0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4]
   # Observable: :string (the Pauli string P of obs_sites, obs_paulis) or :parities
   # (X^⊗N + Y^⊗N + Z^⊗N; obs_sites and obs_paulis unused)
-  observable = :string
+  observable = :parities
   obs_sites = [1, N ÷ 2+1] # used with :string; one Pauli, or one per site
   obs_paulis = [:Z, :Z] # used with :string; one Pauli, or one per site
   # :uniform: ε_Z,j = ε_Z and ε_Y,j = ε_Y on every qubit (needs samples = 1). :random:
@@ -63,35 +63,35 @@ params = @parameters begin
   run_walltime = 7000.0 # Finish all 125 default all-method runs by Monday, starting job on Friday
 
   # CAMPS-PP with the search disentangler (campssrc, then PP)
-  campssrcpp_χ = 16 # Bond dimension (after the layer-end disentangler) that triggers PP
+  campssrcpp_χ = 128 # Bond dimension (after the layer-end disentangler) that triggers PP
   campssrcpp_camps_thl = 1e-12 # SVD threshold of the CAMPS part
   campssrcpp_crit = :chi3 # Entanglement criterion of the CAMPS part (:chi3 or :entangle)
   campssrcpp_strat = :snake # Disentangler strategy of the CAMPS part (:snake or :brickwork)
-  campssrcpp_thl = 1e-10 # Threshold for truncation during PP (> 0)
-  campssrcpp_Pmax = 100_000 # Budget: stop once PP has ≥ this many Pauli strings
+  campssrcpp_thl = 1e-8 # Threshold for truncation during PP (> 0)
+  campssrcpp_Pmax = 100_000_000 # Budget: stop once PP has ≥ this many Pauli strings
   # Hard cap: campssrcpp_χ also bounds the bond dimension inside a layer. After a gate that
   # brings it to ≥ campssrcpp_χ, the layer-end disentangler runs once; if the bond dimension
   # is still ≥ campssrcpp_χ, PP takes over from the next gate (switch inside the layer)
   campssrcpp_hardcap = true
 
   # CAMPS-PP (sandwich, ie. s-)
-  campspp_χ = 16 # s-CAMPS bond dimension that triggers s-PP
-  campspp_thl = 1e-10 # Threshold for truncation during s-PP (> 0)
-  campspp_Pmax = 100_000 # Budget: stop once s-PP has ≥ this many Pauli strings
+  campspp_χ = 128 # s-CAMPS bond dimension that triggers s-PP
+  campspp_thl = 1e-8 # Threshold for truncation during s-PP (> 0)
+  campspp_Pmax = 100_000_000 # Budget: stop once s-PP has ≥ this many Pauli strings
 
   # CAMPS
   camps_thl = 1e-12 # CAMPS SVD truncation threshold
   camps_crit = :chi3 # CAMPS entanglement criterion (:chi3 or :entangle)
   camps_strat = :snake # CAMPS disentangler strategy (:snake or :brickwork)
-  camps_χmax = 256 # Budget: stop once the bond dimension is ≥ this
+  camps_χmax = 128 # Budget: stop once the bond dimension is ≥ this
 
   # MPS
-  mps_thl = 1e-7 # MPS SVD truncation threshold
-  mps_χmax = 512 # Budget: stop once the bond dimension is ≥ this
+  mps_thl = 1e-8 # MPS SVD truncation threshold
+  mps_χmax = 128 # Budget: stop once the bond dimension is ≥ this
 
   # Pauli propagation
-  pp_thl = 1e-10 # Threshold for truncation during PP (> 0)
-  pp_Pmax = 10_000_000 # Budget: stop once PP has ≥ this many Pauli strings
+  pp_thl = 1e-8 # Threshold for truncation during PP (> 0)
+  pp_Pmax = 100_000_000 # Budget: stop once PP has ≥ this many Pauli strings
 
   # BLAS and Strided threads per run. Runs go in parallel on the Julia threads (-t); memory
   # grows with the number of concurrent PP runs, each holding up to its Pmax strings
