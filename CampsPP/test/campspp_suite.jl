@@ -6,6 +6,7 @@ include("helpers.jl")
   include("TestCircuits.jl")
   include("TestInitialize.jl")
   include("TestTimeEvolution.jl")
+  include("TestHardCap.jl")           # hard-cap plan; uses helpers from TestTimeEvolution.jl, gated until step 3
   include("TestCliffordLargeN.jl")
   include("TestPPKeys.jl")
   include("TestMagicTensorsPP.jl")    # uses helpers from TestPPKeys.jl

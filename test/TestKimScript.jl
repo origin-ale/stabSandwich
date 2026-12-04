@@ -14,12 +14,16 @@
 #      - every method's per-run values = dense of the spec circuit with both deviations (so
 #        ε_Y = 0 is the old circuit at ε = ε_Z, and a swapped ε_Y/ε_Z fails: the premises
 #        show (0.3, 0) ≠ (0, 0.3) and (0.2, 0.3) ≠ its swap);
-#      - `:campssrcpp` (χ = 4): switch gate = the reference's (campssrc with χmax = χ, the
-#        tested driver), a layer end, and n_gates at (0, 0); its bd and NP `_full` files =
-#        the reference's, NP padded (missing before the switch layer, the hand-over entry 1
-#        at it). At N = 6 campssrc's bond dimension jumps from 1 to 8, so every χ in 2 … 8
-#        switches at the same layer: a script passing campspp_χ to `:campssrcpp` is caught
-#        in run 4 (campspp_χ at its default 16 never switches there);
+#      - `:campssrcpp` (χ = 4, default campssrcpp_hardcap = true): switch gate = the
+#        reference's (the spec's campssrc with χmax = χ and the hard cap, rebuilt by
+#        `hardcap_reference`), inside a layer for the active pairs, and n_gates at (0, 0); its
+#        bd, NP, PW and PC `_full` files = the reference's, NP/PW/PC padded (missing before
+#        the last layer the CAMPS part recorded, the hand-over entry there: the layer before
+#        the switch layer). Under the hard cap χ = 2, 4, 8 switch at different gates (premise),
+#        so a script passing campspp_χ (2) to `:campssrcpp` is caught here; without it (as
+#        before the hard-cap plan) campssrc's bond dimension jumps from 1 to 8 at a layer end
+#        and every χ in 2 … 8 switches at the same layer, which run 4 still covers (campspp_χ
+#        at its default 16 never switches there);
 #      - (0, 0) consequences: PP keeps one string at every layer; neither CAMPS-PP switches;
 #      - no timing files, no log files, no eps_kim.txt (`:uniform`).
 #   2. Budgets that bind, from the references (PP, CAMPS-PP and `:campssrcpp`: strings after
@@ -38,7 +42,7 @@
 #      pp_thl = 1e-4 with a binding pp_Pmax so the samples stop at different layers (ragged
 #      profile, NaN rules).
 #   4. Settings of unselected methods are not refused; `campssrcpp_χ = 1` is accepted and
-#      switches at layer 1, also at (0, 0).
+#      switches after gate 1 (hard cap; KIM gate 1 is not a layer end), also at (0, 0).
 #   5. Refusals before any output (nonzero exit, stderr names the parameter, outdir absent).
 #   6. Wall time: `run_walltime = 1e-9` with pp_Pmax = 2: every run stops at layer 1 with
 #      s = 2, except PP where 2 strings are reached at layer 1 (s = 1); with t_max = 1, s = 0
@@ -55,12 +59,21 @@
 #      (same values), the broadcast Y parity (as before the pairs plan; ε_Y = 0).
 #   9. Parallel runs: one run at -t 1, 2, 4 (all methods, two pairs, `:random`, samples = 3,
 #      binding budgets): every output file byte-identical across thread counts.
-#  10. `:campssrcpp` with campssrcpp_camps_thl = 1e-3, campssrcpp_crit = entangle,
-#      campssrcpp_strat = brickwork (the `:camps` settings at their defaults, which equal
-#      campssrcpp's defaults, so runs 1–9 can't tell the two sets apart): values, bond
+#  10. `:campssrcpp` with campssrcpp_χ = 8, campssrcpp_camps_thl = 1e-2, campssrcpp_crit =
+#      entangle, campssrcpp_strat = brickwork (the `:camps` settings at their defaults, which
+#      equal campssrcpp's defaults, so runs 1–9 can't tell the two sets apart; χ = 8 and
+#      1e-2 so that the threshold matters also under the hard cap, which at χ = 4 switches
+#      before 1e-3 truncates anything; under the hard cap a mid-layer check fires while the
+#      run is flagged as truncated): values, bond
 #      dimensions, PP counts and switches = the reference with these settings (truncating;
-#      same drivers on the same inputs, so 1e-10 still holds); premises: putting back any one
-#      of the three at the `:camps` value changes the bond dimensions or the values.
+#      same operations on the same inputs, so 1e-10 still holds); premises: putting back any
+#      one of the three at the `:camps` value changes the bond dimensions or the values.
+#  11. `campssrcpp_hardcap = false` (hard-cap plan): the run-1 settings with `:campssrcpp` only
+#      give the reference without the hard cap (switches at layer ends; values = dense; bd,
+#      NP, PW, PC files); premise: it differs from the default's for some pair.
+#      Refusal of a `campssrcpp_hardcap` that is not a Bool: in run 5. The parameter line of
+#      every output file names `campssrcpp_hardcap=<v>`: true in runs 1 and 2c (no
+#      `:campssrcpp`), false in run 11 and in run 4's `:pp` run.
 #
 # Exact regime (§6, 1e-10): mps_thl = 1e-15; pp_thl = campspp_thl = campssrcpp_thl = 1e-14 (they
 # must be > 0: PP takes the Clifford gates as generic rotations, whose cos(π/2) ≈ 6e-17
@@ -68,9 +81,9 @@
 # default 1e-12 (except campssrcpp_camps_thl in run 10).
 #
 # Not checked (the spec leaves them open): the threshold tag in the evs_kim_* names (only
-# that the full and profile files share it), the PW/PC, non-full and `_peak` resource files,
+# that the full and profile files share it), the non-full and `_peak` resource files,
 # the resource-file headers, the progress lines, the log line counting the s = 2 runs, and
-# the cross-check between methods. Not covered: a deadline that passes mid-run, and that the
+# the cross-check between methods; the PW/PC files of `:campspp` and `:pp`. Not covered: a deadline that passes mid-run, and that the
 # deadline is taken when a run starts rather than when it is scheduled (timing-dependent).
 #
 # Output layouts the spec leaves open, as assumed here:
@@ -79,6 +92,8 @@
 #   - runs_kim.txt: one table of rows `r i` (no pair blocks);
 #   - eps_kim.txt rows at full (round-trip) precision;
 #   - CAMPS-PP's switch file rows `r s_switch k s` (as before);
+#   - the PW and PC `_full` files of `:campssrcpp` written at full precision (compared to
+#     1e-12 relative), with the padded layers left out as in NP;
 #   - block labels are recognised as `# <ε_Y|ε_Z|ε|eps|n|p|μ> = …` lines.
 #
 # Tiers: the helper and dense-reference checks run in the fast tier; the driver references
@@ -108,6 +123,11 @@ include(joinpath(ROOT, "CampsPP", "test", "KimSpec.jl"))
 using CampsPP, ITensors, ITensorMPS
 import PauliPropagation as pp
 BLAS.set_num_threads(1)                         # as the script (blas_threads = 1)
+# The hard cap rebuilt from the spec (`hardcap_reference`), for the `:campssrcpp` reference
+include(joinpath(ROOT, "CampsPP", "test", "HardCapSpec.jl"))
+
+"The default of `campssrcpp_hardcap` (§2), used by the `:campssrcpp` references of default runs."
+const SRCPP_DEFAULT_HC = true
 
 """
 Run `script` in SCRIPT_DIR with `args` in a child process, in the working directory `dir`;
@@ -306,14 +326,18 @@ References of one run (deviation vectors εZv, εYv; observable `terms`) from th
 on the spec circuit, budgets not binding: per method a NamedTuple with `stopvals` (layer =>
 value that decides its budget stop), `res` (kind => Dict layer => value, as the `_full`
 resource files hold it) and `switch` (CAMPS-PP: the last CAMPS gate, n_gates if it never
-switched). `:campssrcpp` = campssrc with χmax = χ and the CAMPS-part settings `srcpp_*`
-(the script's `campssrcpp_camps_thl`, `_crit`, `_strat`), then PP from its state (§2); its
-tuple also holds `evs`, the values at layers 0 … t_max.
+switched). `:campssrcpp` = the spec's campssrc with χmax = χ, the hard cap `srcpp_hardcap`
+(the script's `campssrcpp_hardcap`) and the CAMPS-part settings `srcpp_*` (the script's
+`campssrcpp_camps_thl`, `_crit`, `_strat`), rebuilt by `hardcap_reference` (HardCapSpec.jl),
+then the tested PP continuation from its state (§2); its tuple also holds `evs`, the values
+at layers 0 … t_max, its `res` also the PW and PC entries (padded as NP), and `stop` (:end,
+:record or :mid: a switch inside a layer) and `flagged` (mid-layer checks while flagged as
+truncated).
 """
 function method_refs(εZv, εYv, terms; N, tmax, methods = METHODS_ALL, campspp_χ, campssrcpp_χ,
                      thl_pp = 1e-14, camps_thl = 1e-12, camps_crit = :chi3, camps_strat = :snake,
                      mps_thl = 1e-15, srcpp_camps_thl = 1e-12, srcpp_crit = :chi3,
-                     srcpp_strat = :snake)
+                     srcpp_strat = :snake, srcpp_hardcap = SRCPP_DEFAULT_HC)
   g, ϕ = spec_rotations(εZv, εYv, tmax, N)
   L = kim_spec_L(N)
   le = [L * l for l in 1:tmax]
@@ -339,10 +363,15 @@ function method_refs(εZv, εYv, terms; N, tmax, methods = METHODS_ALL, campspp_
     out["campspp"] = composed(bds, nt, s_switch)
   end
   if "campssrcpp" in methods
-    ψs, s_switch, evc, bds = campssrc_circuit_dynamics(computationalcamps(N, neel), g, ϕ, srcpp_camps_thl, O;
-      criterion = srcpp_crit, strategy = srcpp_strat, layer_ends = le, track = true, χmax = campssrcpp_χ)
-    _, evp, nt = pauliprop_circuit_dynamics(ψs, s_switch, g, ϕ, thl_pp, big, O; layer_ends = le, track = true)
-    out["campssrcpp"] = merge(composed(bds, nt, s_switch), (evs = Float64.(real.([evc; evp])),))
+    c = hardcap_reference(computationalcamps(N, neel), g, ϕ, srcpp_camps_thl, O; χmax = campssrcpp_χ,
+      criterion = srcpp_crit, strategy = srcpp_strat, layer_ends = le, hardcap = srcpp_hardcap)
+    _, evp, nt, pw, pc = pauliprop_circuit_dynamics(c.ψ, c.s, g, ϕ, thl_pp, big, O; layer_ends = le, track = true)
+    base = composed(c.bonddims, nt, c.s)
+    lc = length(c.bonddims) - 1                  # PW, PC padded as NP: hand-over entry at layer lc
+    res = merge(base.res, Dict("PW" => Dict(lc + k - 1 => pw[k] for k in eachindex(pw)),
+                               "PC" => Dict(lc + k - 1 => pc[k] for k in eachindex(pc))))
+    out["campssrcpp"] = (stopvals = base.stopvals, switch = c.s, res,
+                         evs = Float64.([c.evs; real.(evp)]), stop = c.stop, flagged = c.flagged)
   end
   if "camps" in methods
     _, _, _, bds = campssrc_circuit_dynamics(computationalcamps(N, neel), g, ϕ, camps_thl, O;
@@ -491,6 +520,39 @@ function check_switch(dir, m, pairs, samples, n_gates, want)
 end
 
 """
+Checks of the PW and PC `_full` files of `:campssrcpp` against `ref(pair)` (a `method_refs`
+tuple): one block per pair, one run, the reference's layers (padded as NP: from the last
+layer the CAMPS part recorded) and values (relative 1e-12).
+"""
+function check_pwpc(dir, pairs, ref)
+  r = Dict{String, Bool}()
+  for k in ("PW", "PC")
+    fr = full_runs(joinpath(dir, "resources_kim_$(k)_full_campssrcpp.txt"))
+    r["campssrcpp: resources_kim_$(k)_full = reference, padded as NP"] = fr !== nothing &&
+      [b[1] for b in fr] == pairkey.(pairs) && all(begin
+        got, want = layerdict(rs[1][2], rs[1][3]), ref(p).res[k]
+        length(rs) == 1 && sort(collect(keys(got))) == sort(collect(keys(want))) &&
+          all(isapprox(got[l], want[l]; atol = 1e-13, rtol = 1e-12) for l in keys(want))
+      end for ((_, rs), p) in zip(fr, pairs))
+  end
+  return r
+end
+
+"""
+§2: the parameter line (the first header line, `# k1=v1 k2=v2 …`) of every output file in
+`dir` has the token `campssrcpp_hardcap=<v>` and not the other value. Returns a named check.
+"""
+function check_hardcap_param(dir, v::Bool)
+  files = isdir(dir) ? filter(f -> endswith(f, ".txt"), readdir(dir)) : String[]
+  ok = !isempty(files) && all(begin
+      tokens = split(first(eachline(joinpath(dir, f))))
+      first(tokens) == "#" && "campssrcpp_hardcap=$v" in tokens && !("campssrcpp_hardcap=$(!v)" in tokens)
+    end for f in files)
+  ok || println("  campssrcpp_hardcap=$v missing from some parameter line in ", dir)
+  return Dict("every parameter line has campssrcpp_hardcap=$v" => ok)
+end
+
+"""
 Run the script with `args`, expecting a refusal before any output: a nonzero exit, stderr
 matching `pattern` (it names the offending parameter), and `outdir` not created.
 """
@@ -616,6 +678,15 @@ end
     @test !check_switch(dir, "campssrcpp", ps, 2, 36, (p, r) -> (36, 36))["campssrcpp switch file: (s_switch, s) as predicted"]
     @test !check_switch(dir, "campspp", ps, 2, 36, swwant)["campspp switch file header"]
   end
+  # check_hardcap_param: the token on every first line, the other value absent
+  mktempdir() do dir
+    write(joinpath(dir, "a.txt"), "# N=6 campssrcpp_hardcap=true t_max=2\n# Cycle x\n")
+    write(joinpath(dir, "b.txt"), "# campssrcpp_hardcap=true\n")
+    @test only(values(check_hardcap_param(dir, true)))
+    @test !only(values(check_hardcap_param(dir, false)))
+    write(joinpath(dir, "c.txt"), "# N=6 t_max=2\n# campssrcpp_hardcap=true\n")   # not on the first line
+    @test !only(values(check_hardcap_param(dir, true)))
+  end
   for (name, kw, key) in [
       ("a timing file", (extra = d -> write(joinpath(d, "comptime_kim.txt"), ""),), "no timing files (comptime/gctime)"),
       ("a log file", (extra = d -> write(joinpath(d, "kim_N6_pp_log.txt"), ""),), "no log files"),
@@ -682,21 +753,40 @@ if SLOW
   # reference's gate unless the run stopped first (cap, budget after the switch, wall time)
   switch_want(ref, l) = (min(ref.switch, L * l), L * l)
 
+  srcpp_refs(hc; χ = CAMPSSRCPP_χ, t = tmax) = Dict(p => method_refs(deviations(:uniform, 1, p, N)..., Z14;
+    N, tmax = t, methods = ["campssrcpp"], campspp_χ = CAMPSPP_χ, campssrcpp_χ = χ, srcpp_hardcap = hc)["campssrcpp"]
+    for p in PAIRS)
+  hc_refs, nohc_refs = srcpp_refs(true), srcpp_refs(false)
+
   @testset "references and premises (no script needed)" begin
-    for p in PAIRS
-      @test refs[p]["campssrcpp"].switch == n_gates || refs[p]["campssrcpp"].switch % L == 0   # layer ends only
-    end
+    # Without the hard cap :campssrcpp switches at layer ends only; with it, inside a layer
+    # for some active pair (and the switch file shows it)
+    @test all(nohc_refs[p].switch == n_gates || nohc_refs[p].switch % L == 0 for p in PAIRS)
+    @test any(hc_refs[p].stop == :mid && hc_refs[p].switch % L != 0 for p in active)
+    # … where the CAMPS part recorded at least one layer, so the hand-over entry of NP/PW/PC
+    # sits at a layer ≥ 1, the layer before the switch layer (§2 padding)
+    @test any(hc_refs[p].stop == :mid && L < hc_refs[p].switch &&
+              minimum(keys(hc_refs[p].res["NP"])) == fld(hc_refs[p].switch, L) for p in active)
+    # The hard cap moves the switch (a script that drops campssrcpp_hardcap, or defaults it
+    # to false, fails run 1; run 11 the other way round)
+    @test any(hc_refs[p].switch != nohc_refs[p].switch for p in active)
+    # Under the hard cap χ = 2 (campspp_χ) and χ = 4 switch at different gates (the χ mix-up
+    # shows in run 1); without it they switch at the same layer end (pinned in run 4)
+    @test any(srcpp_refs(true; χ = CAMPSPP_χ)[p].switch != hc_refs[p].switch for p in active)
+    @test all(srcpp_refs(false; χ = CAMPSPP_χ)[p].switch == nohc_refs[p].switch for p in PAIRS)
     # (0, 0): PP keeps one string; no switch; bond dimension 1
     z = refs[(0.0, 0.0)]
     @test all(==(1), values(z["pp"].stopvals))
     @test z["campssrcpp"].switch == n_gates && z["campspp"].switch == n_gates
+    @test hc_refs[(0.0, 0.0)].switch == n_gates
     @test all(==(1), values(z["camps"].stopvals))    # (MPS is entangled by the Clifford gates)
-    # :campssrcpp switches mid-run (at N = 6 the campssrc bond dimension jumps from 1 to 8,
-    # so every χ in 2 … 8 switches at the same layer: the χ mix-up is pinned in run 4)
-    @test any(L <= refs[p]["campssrcpp"].switch < n_gates for p in active)
-    # Run 4: χ = 16 (campspp_χ's default) never switches within 3 layers at (0.2, 0.3)
-    @test method_refs(deviations(:uniform, 1, (0.2, 0.3), N)..., Z14; N, tmax = 3, methods = ["campssrcpp"],
-                      campspp_χ = 16, campssrcpp_χ = 16)["campssrcpp"].switch == 3L
+    # :campssrcpp switches mid-run
+    @test any(0 < refs[p]["campssrcpp"].switch < n_gates for p in active)
+    # Run 4: χ = 16 (campspp_χ's default) never switches within 3 layers at (0.2, 0.3), with
+    # or without the hard cap (bond dimension ≤ 2^3 = 8 at N = 6)
+    for hc in (true, false)
+      @test srcpp_refs(hc; χ = 16, t = 3)[(0.2, 0.3)].switch == 3L
+    end
     # PP grows with ε_Y ≠ 0 and ε_Z = 0 (not Clifford)
     @test maximum(values(refs[(0.3, 0.0)]["pp"].stopvals)) > 1
   end
@@ -724,6 +814,8 @@ if SLOW
           [b[1] for b in fr] == pairkey.(PAIRS) && all(length(rs) == 1 &&
             layerdict(rs[1][2], round.(Int, rs[1][3])) == refs[p][m].res[k] for ((_, rs), p) in zip(fr, PAIRS))
       end
+      merge!(checks, check_pwpc(out1, PAIRS, p -> refs[p]["campssrcpp"]))
+      merge!(checks, check_hardcap_param(out1, true))
       checks["no eps_kim.txt under :uniform"] = !isfile(joinpath(out1, "eps_kim.txt"))
       test_checks(checks)
     end
@@ -812,6 +904,7 @@ if SLOW
         code == 0 || (@info "Dynamics_kim.jl (CAMPS/MPS budgets) failed" so err; return)
         checks, _ = check_run(out; methods = ["camps", "mps"], pairs = [p1], samples = 1, obs_hdr = "P = Z1 Z4",
           ev = "⟨P⟩", dense = (i, p) -> udense[p], stops = (m, p, rr) -> stop1(m, χb[m]), tmax)
+        merge!(checks, check_hardcap_param(out, true))     # written also without :campssrcpp
         test_checks(checks)
       end
     end
@@ -863,14 +956,15 @@ if SLOW
       end
     end
 
-    script_group("4. unselected settings not refused; campssrcpp_χ = 1 switches at layer 1") do
+    script_group("4. unselected settings not refused; campssrcpp_χ = 1 switches at once") do
       out = joinpath(dir, "unselected_pp")
       code, so, err = run_script(SCRIPT, "N=$N", "t_max=1", "methods=pp", pair_args([(0.1, 0.2)])...,
         "campssrcpp_thl=0", "campssrcpp_χ=0", "campssrcpp_Pmax=1", "campspp_thl=0", "campspp_Pmax=1",
-        "camps_χmax=1", "mps_χmax=1", "outdir=$out")
+        "camps_χmax=1", "mps_χmax=1", "campssrcpp_hardcap=false", "outdir=$out")
       ok = code == 0 && isfile(joinpath(out, "layers_kim_pp.txt"))
       ok || @info "Dynamics_kim.jl (unselected settings, pp) failed" so err
       @test ok
+      ok && test_checks(check_hardcap_param(out, false))   # written also without :campssrcpp
       ps = [(0.2, 0.3), (0.0, 0.0)]
       # campspp_χ stays at its default 16, which never switches here (premise in "references
       # and premises"): a script that passes it to :campssrcpp fails the switch rows below
@@ -883,8 +977,9 @@ if SLOW
       d3 = Dict(p => udense[p][1:4] for p in ps)
       checks, _ = check_run(out; methods = ["campssrcpp"], pairs = ps, samples = 1, obs_hdr = "P = Z1 Z4",
         ev = "⟨P⟩", dense = (i, p) -> d3[p], stops = (m, p, r) -> (3, 0), tmax = 3)
-      # χ = 1: the switch is at the first layer end, also at (0, 0) (bond dimension 1 ≥ 1)
-      merge!(checks, check_switch(out, "campssrcpp", ps, 1, 3L, (p, r) -> (L, 3L)))
+      # χ = 1: every bond dimension is ≥ 1, so with the hard cap the switch is after gate 1
+      # (KIM gate 1 is not a layer end), also at (0, 0)
+      merge!(checks, check_switch(out, "campssrcpp", ps, 1, 3L, (p, r) -> (1, 3L)))
       test_checks(checks)
     end
 
@@ -900,6 +995,9 @@ if SLOW
         ("campssrcpp_χ = 0", r"campssrcpp_χ", ["methods=campssrcpp", "campssrcpp_χ=0"]),
         ("campssrcpp_χ = -1", r"campssrcpp_χ", ["methods=campssrcpp", "campssrcpp_χ=-1"]),
         ("campssrcpp_Pmax = 1", r"campssrcpp_Pmax", ["methods=campssrcpp", "campssrcpp_Pmax=1"]),
+        # refused by the parameter parser (§2); before step 3 as an unknown key, which also
+        # names it, so this case passes either way
+        ("campssrcpp_hardcap not a Bool", r"campssrcpp_hardcap", ["methods=campssrcpp", "campssrcpp_hardcap=maybe"]),
         ("pp_Pmax = 1", r"(?<!camps)(?<!campssrc)pp_Pmax", ["methods=pp", "pp_Pmax=1"]),
         ("campspp_Pmax = 1", r"campspp_Pmax", ["methods=campspp", "campspp_Pmax=1"]),
         ("camps_χmax = 1", r"camps_χmax", ["methods=camps", "camps_χmax=1"]),
@@ -957,8 +1055,9 @@ if SLOW
           stop(m, p, r) = (m == "pp" && refs[p]["pp"].stopvals[1] >= 2) ? (1, 1) : (1, t == 1 ? 0 : 2)
           checks, _ = check_run(out; methods = METHODS_ALL, pairs = ps, samples = 1, obs_hdr = "P = Z1 Z4",
             ev = "⟨P⟩", dense = (i, p) -> udense[p][1:t+1], stops = stop, tmax = t)
-          # PP not started after the CAMPS part's wall-time stop: s_switch = s = L
-          merge!(checks, check_switch(out, "campssrcpp", ps, 1, L * t, (p, r) -> (L, L)))
+          # PP not started after the CAMPS part's wall-time stop at layer 1 (s_switch = s = L),
+          # unless it switched inside layer 1 (then PP starts and stops at L)
+          merge!(checks, check_switch(out, "campssrcpp", ps, 1, L * t, (p, r) -> switch_want(refs[p]["campssrcpp"], 1)))
           merge!(checks, check_switch(out, "campspp", ps, 1, L * t, (p, r) -> switch_want(refs[p]["campspp"], 1)))
           test_checks(checks)
         end
@@ -1105,10 +1204,10 @@ if SLOW
     # values come from the same drivers with these settings (truncating, so not dense); the
     # check named "per-run values = dense" compares with them here.
     @testset "10. campssrcpp_camps_thl, _crit, _strat" begin
-      ps10, t10 = [(0.0, 0.3), (0.2, 0.3)], 6
-      set10 = (srcpp_camps_thl = 1e-3, srcpp_crit = :entangle, srcpp_strat = :brickwork)
+      ps10, t10, χ10 = [(0.0, 0.3), (0.2, 0.3)], 6, 8
+      set10 = (srcpp_camps_thl = 1e-2, srcpp_crit = :entangle, srcpp_strat = :brickwork)
       ref10(; kw...) = Dict(p => method_refs(deviations(:uniform, 1, p, N)..., Z14; N, tmax = t10,
-        methods = ["campssrcpp"], campspp_χ = CAMPSPP_χ, campssrcpp_χ = CAMPSSRCPP_χ, set10..., kw...)["campssrcpp"]
+        methods = ["campssrcpp"], campspp_χ = CAMPSPP_χ, campssrcpp_χ = χ10, set10..., kw...)["campssrcpp"]
         for p in ps10)
       want = ref10()
       differs(a, b) = a.switch != b.switch || a.res != b.res || maxabsdiff(a.evs, b.evs) > 1e-6
@@ -1120,13 +1219,14 @@ if SLOW
           @test any(differs(want[p], other[p]) for p in ps10)
         end
         @test all(L <= want[p].switch < L * t10 for p in ps10)   # switches mid-run: PP part runs
+        @test any(want[p].flagged >= 1 for p in ps10)   # the flag meets the hard cap
         @test all(length(want[p].evs) == t10 + 1 for p in ps10)
       end
       script_group("10. script run") do
         out = joinpath(dir, "srcpp_settings")
         code, so, err = run_script(SCRIPT, "N=$N", "t_max=$t10", "methods=campssrcpp", pair_args(ps10)...,
-          "campssrcpp_χ=$CAMPSSRCPP_χ", "campssrcpp_thl=1e-14", "campssrcpp_Pmax=1000000000",
-          "campssrcpp_camps_thl=1e-3", "campssrcpp_crit=entangle", "campssrcpp_strat=brickwork",
+          "campssrcpp_χ=$χ10", "campssrcpp_thl=1e-14", "campssrcpp_Pmax=1000000000",
+          "campssrcpp_camps_thl=1e-2", "campssrcpp_crit=entangle", "campssrcpp_strat=brickwork",
           "outdir=$out")
         @test code == 0
         code == 0 || (@info "Dynamics_kim.jl (campssrcpp settings) failed" so err; return)
@@ -1140,6 +1240,31 @@ if SLOW
             [b[1] for b in fr] == pairkey.(ps10) && all(length(rs) == 1 &&
               layerdict(rs[1][2], round.(Int, rs[1][3])) == want[p].res[k] for ((_, rs), p) in zip(fr, ps10))
         end
+        test_checks(checks)
+      end
+    end
+
+    # 11. campssrcpp_hardcap = false (§2: the default is true): the run-1 settings with
+    # :campssrcpp only. Premises in "references and premises": without the hard cap the
+    # switches are at layer ends, and they differ from the default's for some pair.
+    @testset "11. campssrcpp_hardcap = false: switches at layer ends" begin
+      script_group("11. script run") do
+        out = joinpath(dir, "no_hardcap")
+        code, so, err = run_script(SCRIPT, common..., "methods=campssrcpp", pair_args(PAIRS)..., HUGE...,
+          "campssrcpp_hardcap=false", "outdir=$out")
+        @test code == 0
+        code == 0 || (@info "Dynamics_kim.jl (campssrcpp_hardcap = false) failed" so err; return)
+        checks, _ = check_run(out; methods = ["campssrcpp"], pairs = PAIRS, samples = 1, obs_hdr = "P = Z1 Z4",
+          ev = "⟨P⟩", dense = (i, p) -> udense[p], stops = (m, p, r) -> (tmax, 0), tmax)
+        merge!(checks, check_switch(out, "campssrcpp", PAIRS, 1, n_gates, (p, r) -> switch_want(nohc_refs[p], tmax)))
+        for k in ("bd", "NP")
+          fr = full_runs(joinpath(out, "resources_kim_$(k)_full_campssrcpp.txt"))
+          checks["campssrcpp: resources_kim_$(k)_full = reference without the hard cap"] = fr !== nothing &&
+            [b[1] for b in fr] == pairkey.(PAIRS) && all(length(rs) == 1 &&
+              layerdict(rs[1][2], round.(Int, rs[1][3])) == nohc_refs[p].res[k] for ((_, rs), p) in zip(fr, PAIRS))
+        end
+        merge!(checks, check_pwpc(out, PAIRS, p -> nohc_refs[p]))
+        merge!(checks, check_hardcap_param(out, false))
         test_checks(checks)
       end
     end
