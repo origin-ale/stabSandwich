@@ -7,7 +7,9 @@
 # Script runs (slow tier):
 #   1. Pairs, `:uniform`, budgets that can't bind: N = 6, t_max = 8, all five methods,
 #      pairs (ε_Y, ε_Z) = (0.2, 0.3), (0, 0.3), (0.3, 0), (0, 0) (zipped, not sorted in either
-#      list; a product of the lists would give 16 blocks), default observable Z1 Z4.
+#      list; a product of the lists would give 16 blocks), observable Z1 Z4
+#      (`observable=string`; every run that checks Z1 Z4 passes it, since the default is
+#      `:parities` from 2026-12-07).
 #      - blocks `# ε_Y = <ε_Y>, ε_Z = <ε_Z>` in pair order in every file; runs_kim.txt rows
 #        `r i`; layers_kim_<m>.txt rows `r t_max 0`; layers_kim.txt x columns ε_Y ε_Z, then
 #        the 7 statistics per method; headers with `P = Z1 Z4`;
@@ -22,8 +24,9 @@
 #        the switch layer). Under the hard cap χ = 2, 4, 8 switch at different gates (premise),
 #        so a script passing campspp_χ (2) to `:campssrcpp` is caught here; without it (as
 #        before the hard-cap plan) campssrc's bond dimension jumps from 1 to 8 at a layer end
-#        and every χ in 2 … 8 switches at the same layer, which run 4 still covers (campspp_χ
-#        at its default 16 never switches there);
+#        and every χ in 2 … 8 switches at the same layer, which run 4 still covers (campspp_χ,
+#        not passed there, is at its default, 128 since c37284b; any χ ≥ 16 never switches
+#        there);
 #      - (0, 0) consequences: PP keeps one string at every layer; neither CAMPS-PP switches;
 #      - no timing files, no log files, no eps_kim.txt (`:uniform`).
 #   2. Budgets that bind, from the references (PP, CAMPS-PP and `:campssrcpp`: strings after
@@ -53,8 +56,11 @@
 #      of X^⊗N + Y^⊗N + Z^⊗N, t = 0 value −1 (N = 6), PP starts from 3 strings, PP ≤ 3 strings
 #      at (0, 0); linearity: the sum of three `:string` runs (obs_paulis = X, Y, Z on 1…N)
 #      equals it (negative: any two of the three don't); N = 4: t = 0 value +1, default outdir
-#      output/Dynamics_kim_parities, `obs_sites=1,1` accepted. `:string` default outdir
-#      output/Dynamics_kim.
+#      output/Dynamics_kim_parities, `obs_sites=1,1` accepted. `:string` (`observable=string`)
+#      default outdir output/Dynamics_kim. No observable, no outdir (§2, 2026-12-07): writes
+#      only to output/Dynamics_kim_parities, header O, values = dense of the parity sum, and
+#      the parameter line has observable=parities campssrcpp_χ=128 campssrcpp_thl=1.0e-8
+#      campssrcpp_Pmax=100000000 campssrcpp_hardcap=true (the defaults §2 states).
 #   8. `:string` cases at N = 8, pairs (0, 0), (0, 0.3): X5 Z3 Y2, the same pairs reordered
 #      (same values), the broadcast Y parity (as before the pairs plan; ε_Y = 0).
 #   9. Parallel runs: one run at -t 1, 2, 4 (all methods, two pairs, `:random`, samples = 3,
@@ -553,6 +559,22 @@ function check_hardcap_param(dir, v::Bool)
 end
 
 """
+§2: the parameter line (first header line) of every output file in `dir` has, for each
+`k=v` in `tokens`, exactly one token starting with `k=`, and it is `k=v`. Returns one named
+check per token.
+"""
+function check_param_tokens(dir, tokens)
+  files = isdir(dir) ? filter(f -> endswith(f, ".txt"), readdir(dir)) : String[]
+  lines = [split(first(eachline(joinpath(dir, f)))) for f in files]
+  return Dict(begin
+      k = first(split(t, '='; limit = 2)) * "="
+      ok = !isempty(lines) && all(first(ts) == "#" && filter(startswith(k), ts) == [t] for ts in lines)
+      ok || println("  $t not the only $k token of some parameter line in ", dir)
+      "every parameter line has $t" => ok
+    end for t in tokens)
+end
+
+"""
 Run the script with `args`, expecting a refusal before any output: a nonzero exit, stderr
 matching `pattern` (it names the offending parameter), and `outdir` not created.
 """
@@ -687,6 +709,19 @@ end
     write(joinpath(dir, "c.txt"), "# N=6 t_max=2\n# campssrcpp_hardcap=true\n")   # not on the first line
     @test !only(values(check_hardcap_param(dir, true)))
   end
+  # check_param_tokens: each k=v on every first line, and no other value of k
+  mktempdir() do dir
+    write(joinpath(dir, "a.txt"), "# N=6 observable=parities campssrcpp_χ=128 campssrcpp_χmax=3\n# x\n")
+    write(joinpath(dir, "b.txt"), "# campssrcpp_χ=128 observable=parities\n")
+    @test all(values(check_param_tokens(dir, ["observable=parities", "campssrcpp_χ=128"])))
+    @test !any(values(check_param_tokens(dir, ["observable=string", "campssrcpp_χ=16"])))
+    write(joinpath(dir, "c.txt"), "# observable=parities campssrcpp_χ=128 campssrcpp_χ=16\n")   # two values
+    @test check_param_tokens(dir, ["observable=parities", "campssrcpp_χ=128"]) ==
+      Dict("every parameter line has observable=parities" => true, "every parameter line has campssrcpp_χ=128" => false)
+    rm(joinpath(dir, "c.txt"))
+    write(joinpath(dir, "d.txt"), "# N=6\n# observable=parities campssrcpp_χ=128\n")         # not on the first line
+    @test !any(values(check_param_tokens(dir, ["observable=parities", "campssrcpp_χ=128"])))
+  end
   for (name, kw, key) in [
       ("a timing file", (extra = d -> write(joinpath(d, "comptime_kim.txt"), ""),), "no timing files (comptime/gctime)"),
       ("a log file", (extra = d -> write(joinpath(d, "kim_N6_pp_log.txt"), ""),), "no log files"),
@@ -782,8 +817,9 @@ if SLOW
     @test all(==(1), values(z["camps"].stopvals))    # (MPS is entangled by the Clifford gates)
     # :campssrcpp switches mid-run
     @test any(0 < refs[p]["campssrcpp"].switch < n_gates for p in active)
-    # Run 4: χ = 16 (campspp_χ's default) never switches within 3 layers at (0.2, 0.3), with
-    # or without the hard cap (bond dimension ≤ 2^3 = 8 at N = 6)
+    # Run 4: χ = 16 never switches within 3 layers at (0.2, 0.3), with or without the hard
+    # cap (bond dimension ≤ 2^3 = 8 at N = 6), and nor does any larger χ, such as campspp_χ's
+    # default (128 since c37284b; §2 doesn't fix it), which run 4 leaves unset
     for hc in (true, false)
       @test srcpp_refs(hc; χ = 16, t = 3)[(0.2, 0.3)].switch == 3L
     end
@@ -797,7 +833,7 @@ if SLOW
 
     script_group("1. pairs, uniform, budgets not binding") do
       code, so, err = run_script(SCRIPT, common..., "methods=$(join(METHODS_ALL, ','))",
-        pair_args(PAIRS)..., HUGE..., "outdir=$out1")
+        pair_args(PAIRS)..., HUGE..., "observable=string", "outdir=$out1")
       @test code == 0
       code == 0 || (@info "Dynamics_kim.jl (pairs) failed" so err; return)
       checks, _ = check_run(out1; methods = METHODS_ALL, pairs = PAIRS, samples = 1,
@@ -839,7 +875,8 @@ if SLOW
       script_group("2. script run") do
         out2 = joinpath(dir, "binding")
         code, so, err = run_script(SCRIPT, common..., "methods=$(join(METHODS_ALL, ','))",
-          pair_args(PAIRS)..., ("$(BUDGET_NAME[m])=$(budget[m])" for m in METHODS_ALL)..., "outdir=$out2")
+          pair_args(PAIRS)..., ("$(BUDGET_NAME[m])=$(budget[m])" for m in METHODS_ALL)..., "observable=string",
+          "outdir=$out2")
         @test code == 0
         code == 0 || (@info "Dynamics_kim.jl (binding) failed" so err; return)
         checks, _ = check_run(out2; methods = METHODS_ALL, pairs = PAIRS, samples = 1,
@@ -876,7 +913,7 @@ if SLOW
           out = joinpath(dir, "on_cap")
           code, so, err = run_script(SCRIPT, "N=$N", "t_max=$tc", "campssrcpp_χ=$CAMPSSRCPP_χ",
             "campspp_χ=$CAMPSPP_χ", EXACT..., "methods=$(join(cap_ms, ','))", pair_args(active)...,
-            ("$(BUDGET_NAME[m])=$(bcap[m])" for m in cap_ms)..., "outdir=$out")
+            ("$(BUDGET_NAME[m])=$(bcap[m])" for m in cap_ms)..., "observable=string", "outdir=$out")
           @test code == 0
           code == 0 || (@info "Dynamics_kim.jl (on the cap) failed" so err; return)
           checks, _ = check_run(out; methods = cap_ms, pairs = active, samples = 1, obs_hdr = "P = Z1 Z4",
@@ -899,7 +936,8 @@ if SLOW
         χb = Dict(zip(("camps", "mps"), maximum(χpairs)))
         out = joinpath(dir, "chimax")
         code, so, err = run_script(SCRIPT, "N=$N", "t_max=$tmax", EXACT..., "methods=camps,mps",
-          pair_args([p1])..., "camps_χmax=$(χb["camps"])", "mps_χmax=$(χb["mps"])", "outdir=$out")
+          pair_args([p1])..., "camps_χmax=$(χb["camps"])", "mps_χmax=$(χb["mps"])", "observable=string",
+          "outdir=$out")
         @test code == 0
         code == 0 || (@info "Dynamics_kim.jl (CAMPS/MPS budgets) failed" so err; return)
         checks, _ = check_run(out; methods = ["camps", "mps"], pairs = [p1], samples = 1, obs_hdr = "P = Z1 Z4",
@@ -930,7 +968,7 @@ if SLOW
           "eps_mode=random", "samples=$samples", pair_args(RANDOM_PAIRS)..., "campssrcpp_χ=$CAMPSSRCPP_χ",
           "campspp_χ=$CAMPSPP_χ", "campspp_thl=1e-14", "campssrcpp_thl=1e-14", "mps_thl=1e-15",
           "pp_thl=$RANDOM_PP_THL", "pp_Pmax=$B", "campspp_Pmax=1000000000", "campssrcpp_Pmax=1000000000",
-          "camps_χmax=1000000", "mps_χmax=1000000", "outdir=$out")
+          "camps_χmax=1000000", "mps_χmax=1000000", "observable=string", "outdir=$out")
         @test code == 0
         code == 0 || (@info "Dynamics_kim.jl (random) failed" so err; return)
         checks, _ = check_run(out; methods = METHODS_ALL, pairs = RANDOM_PAIRS, samples, obs_hdr = "P = Z1 Z4",
@@ -966,12 +1004,13 @@ if SLOW
       @test ok
       ok && test_checks(check_hardcap_param(out, false))   # written also without :campssrcpp
       ps = [(0.2, 0.3), (0.0, 0.0)]
-      # campspp_χ stays at its default 16, which never switches here (premise in "references
-      # and premises"): a script that passes it to :campssrcpp fails the switch rows below
+      # campspp_χ stays at its default (128 since c37284b; any χ ≥ 16 never switches here,
+      # premise in "references and premises"): a script that passes it to :campssrcpp fails
+      # the switch rows below
       out = joinpath(dir, "chi1")
       code, so, err = run_script(SCRIPT, "N=$N", "t_max=3", "methods=campssrcpp", pair_args(ps)...,
         "campssrcpp_χ=1", "campssrcpp_thl=1e-14", "pp_thl=0", "pp_Pmax=1", "campspp_thl=-1",
-        "campspp_Pmax=1", "camps_χmax=1", "mps_χmax=1", "outdir=$out")
+        "campspp_Pmax=1", "camps_χmax=1", "mps_χmax=1", "observable=string", "outdir=$out")
       @test code == 0
       code == 0 || (@info "Dynamics_kim.jl (campssrcpp_χ = 1) failed" so err; return)
       d3 = Dict(p => udense[p][1:4] for p in ps)
@@ -1017,13 +1056,14 @@ if SLOW
         ("repeated method", r"[Mm]ethod", ["methods=campssrcpp,campssrcpp"]),
         ("observable = z", r"observable", ["observable=z"]),
         ("observable = x", r"observable", ["observable=x"]),
-        ("obs_sites empty", r"obs_sites", ["obs_sites="]),
-        ("obs_sites repeated", r"obs_sites", ["obs_sites=2,2"]),
-        ("obs_sites 0", r"obs_sites", ["obs_sites=0,2"]),
-        ("obs_sites N + 1", r"obs_sites", ["obs_sites=1,$(N + 1)"]),
-        ("obs_paulis with I", r"obs_paulis", ["obs_paulis=I,Z"]),
-        ("obs_paulis lower case", r"obs_paulis", ["obs_paulis=z,z"]),
-        ("obs_paulis of length 3, two sites", r"obs_paulis", ["obs_paulis=Z,Z,Z"]),
+        # validated only under :string (§2), which is not the default since 2026-12-07
+        ("obs_sites empty", r"obs_sites", ["observable=string", "obs_sites="]),
+        ("obs_sites repeated", r"obs_sites", ["observable=string", "obs_sites=2,2"]),
+        ("obs_sites 0", r"obs_sites", ["observable=string", "obs_sites=0,2"]),
+        ("obs_sites N + 1", r"obs_sites", ["observable=string", "obs_sites=1,$(N + 1)"]),
+        ("obs_paulis with I", r"obs_paulis", ["observable=string", "obs_paulis=I,Z"]),
+        ("obs_paulis lower case", r"obs_paulis", ["observable=string", "obs_paulis=z,z"]),
+        ("obs_paulis of length 3, two sites", r"obs_paulis", ["observable=string", "obs_paulis=Z,Z,Z"]),
         ("N = 1, default obs_sites [1, 1] under :string", r"obs_sites", ["N=1", "observable=string"])]
       # Each case is checked only against the new script (the old one refuses εYs itself)
       script_group("5. refusals") do
@@ -1048,7 +1088,7 @@ if SLOW
           out = joinpath(dir, "walltime_$t")
           code, so, err = run_script(SCRIPT, "N=$N", "t_max=$t", "campssrcpp_χ=$CAMPSSRCPP_χ",
             "campspp_χ=$CAMPSPP_χ", EXACT..., "methods=$(join(METHODS_ALL, ','))", pair_args(ps)...,
-            HUGE[2:end]..., "pp_Pmax=2", "run_walltime=1e-9", "outdir=$out")
+            HUGE[2:end]..., "pp_Pmax=2", "run_walltime=1e-9", "observable=string", "outdir=$out")
           @test code == 0
           code == 0 || (@info "Dynamics_kim.jl (wall time) failed" so err; return)
           # Layer 1: s = 1 where the budget binds there, else 0 on the cap (t_max = 1), else 2
@@ -1128,11 +1168,36 @@ if SLOW
           @test fr !== nothing && length(fr) == 1 && maxabsdiff(fr[1][2][1][3], want) <= 1e-10
         end
         wd = mktempdir(dir)
-        code, so, err = run_script(SCRIPT, "N=4", "t_max=1", "methods=pp", pair_args([(0.1, 0.2)])...; dir = wd)
+        code, so, err = run_script(SCRIPT, "N=4", "t_max=1", "methods=pp", pair_args([(0.1, 0.2)])...,
+          "observable=string"; dir = wd)
         ok = code == 0 && isfile(joinpath(wd, "output", "Dynamics_kim", "runs_kim.txt")) &&
           !ispath(joinpath(wd, "output", "Dynamics_kim_parities")) && !ispath(joinpath(wd, "output", "Dynamics_kim_string"))
         ok || @info ":string, default outdir" code readdir(wd) so err
         @test ok
+      end
+      # No observable and no outdir (§2, 2026-12-07): the default :parities, written to
+      # output/Dynamics_kim_parities only; the parameter line has the defaults §2 states
+      # (spelling as the parameter line writes values: Symbol without ':', Float64 as `string`)
+      script_group("7. default observable :parities, its outdir, stated defaults") do
+        wd = mktempdir(dir)
+        code, so, err = run_script(SCRIPT, "N=4", "t_max=1", "methods=pp", "pp_thl=1e-14",
+          pair_args([(0.1, 0.2)])...; dir = wd)
+        o = joinpath(wd, "output", "Dynamics_kim_parities")
+        ok = code == 0 && isfile(joinpath(o, "runs_kim.txt")) && readdir(joinpath(wd, "output")) == ["Dynamics_kim_parities"]
+        ok || @info "default observable, default outdir" code readdir(wd) so err
+        @test ok
+        ok || return
+        checks = check_param_tokens(o, ["observable=parities", "campssrcpp_χ=128", "campssrcpp_thl=1.0e-8",
+                                        "campssrcpp_Pmax=100000000", "campssrcpp_hardcap=true"])
+        checks["runs_kim.txt header names O"] = has_header(joinpath(o, "runs_kim.txt"),
+          "[run, sample, observable $PARITY_HDR]")
+        fr = full_runs(onefile(o, r"^evs_kim_pp_[^_]+_full\.txt$"))
+        want = kim_dense_terms(fill(0.2, 4), fill(0.1, 4), 1, 4, parity_terms(4))
+        # Premise: the old default observable Z1 Z3 gives other values here
+        @test maxabsdiff(want, kim_dense_terms(fill(0.2, 4), fill(0.1, 4), 1, 4, string_terms(4, [:Z, :Z], [1, 3]))) > 1e-3
+        checks["values = dense of X^⊗4 + Y^⊗4 + Z^⊗4"] = fr !== nothing && length(fr) == 1 &&
+          maxabsdiff(fr[1][2][1][3], want) <= 1e-10
+        test_checks(checks)
       end
     end
 
@@ -1146,7 +1211,7 @@ if SLOW
           outs[name] = out
           code, so, err = run_script(SCRIPT, "N=$Ns", "t_max=$ts", "campssrcpp_χ=$CAMPSSRCPP_χ",
             "campspp_χ=4", EXACT..., HUGE..., "methods=$(join(METHODS_ALL, ','))", pair_args(STR_PAIRS)...,
-            "obs_paulis=$(join(σs, ','))", "obs_sites=$(join(ss, ','))", "outdir=$out")
+            "observable=string", "obs_paulis=$(join(σs, ','))", "obs_sites=$(join(ss, ','))", "outdir=$out")
           @test code == 0
           code == 0 || (@info "Dynamics_kim.jl ($name) failed" so err; return)
           dd = Dict(p => kim_dense_terms(deviations(:uniform, 1, p, Ns)..., ts, Ns, string_terms(Ns, σs, ss))
@@ -1227,7 +1292,7 @@ if SLOW
         code, so, err = run_script(SCRIPT, "N=$N", "t_max=$t10", "methods=campssrcpp", pair_args(ps10)...,
           "campssrcpp_χ=$χ10", "campssrcpp_thl=1e-14", "campssrcpp_Pmax=1000000000",
           "campssrcpp_camps_thl=1e-2", "campssrcpp_crit=entangle", "campssrcpp_strat=brickwork",
-          "outdir=$out")
+          "observable=string", "outdir=$out")
         @test code == 0
         code == 0 || (@info "Dynamics_kim.jl (campssrcpp settings) failed" so err; return)
         checks, _ = check_run(out; methods = ["campssrcpp"], pairs = ps10, samples = 1, obs_hdr = "P = Z1 Z4",
@@ -1251,7 +1316,7 @@ if SLOW
       script_group("11. script run") do
         out = joinpath(dir, "no_hardcap")
         code, so, err = run_script(SCRIPT, common..., "methods=campssrcpp", pair_args(PAIRS)..., HUGE...,
-          "campssrcpp_hardcap=false", "outdir=$out")
+          "campssrcpp_hardcap=false", "observable=string", "outdir=$out")
         @test code == 0
         code == 0 || (@info "Dynamics_kim.jl (campssrcpp_hardcap = false) failed" so err; return)
         checks, _ = check_run(out; methods = ["campssrcpp"], pairs = PAIRS, samples = 1, obs_hdr = "P = Z1 Z4",
