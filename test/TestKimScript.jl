@@ -28,7 +28,9 @@
 #        not passed there, is at its default, 128 since c37284b; any χ ≥ 16 never switches
 #        there);
 #      - (0, 0) consequences: PP keeps one string at every layer; neither CAMPS-PP switches;
-#      - no timing files, no log files, no eps_kim.txt (`:uniform`).
+#      - no timing files, no log files, no eps_kim.txt (`:uniform`);
+#      - DW files (step 6): for exactly `:camps` and `:campssrcpp`, the
+#        bd layout with `bond dim.` → `discarded weight`, `_full` values = the references' w.
 #   2. Budgets that bind, from the references (PP, CAMPS-PP and `:campssrcpp`: strings after
 #      the switch; CAMPS: bond dimension; MPS: `maxlinkdim` of unstopped runs on the first l
 #      layers): each run stops at the first layer whose value is ≥ its budget (s = 1), or on
@@ -80,6 +82,15 @@
 #      Refusal of a `campssrcpp_hardcap` that is not a Bool: in run 5. The parameter line of
 #      every output file names `campssrcpp_hardcap=<v>`: true in runs 1 and 2c (no
 #      `:campssrcpp`), false in run 11 and in run 4's `:pp` run.
+#  12. Normalised values (hard-cap plan step 6, spec of 2026-12-07): `:camps` and `:campssrcpp`
+#      at camps_thl = campssrcpp_camps_thl = 1e-2 (truncating), run-10 pairs, t_max = 6,
+#      campssrcpp_χ = 8: values = the normalised references (premises: they differ from the
+#      unnormalised ones in both methods and in PP's part, and w > 1e-3), bd `_full` and the
+#      switch file = the references', DW files, no `normalized` token in the parameter lines.
+#
+# The `:camps` and `:campssrcpp` references follow the drivers' default (`normalized = true`).
+# In the exact regime normalised and unnormalised values agree within 1e-10; in run 10
+# (truncating) they don't, so run 10 checks the normalised `:campssrcpp` values too.
 #
 # Exact regime (§6, 1e-10): mps_thl = 1e-15; pp_thl = campspp_thl = campssrcpp_thl = 1e-14 (they
 # must be > 0: PP takes the Clifford gates as generic rotations, whose cos(π/2) ≈ 6e-17
@@ -194,11 +205,19 @@ then the tested PP continuation from its state (§2); its tuple also holds `evs`
 at layers 0 … t_max, its `res` also the PW and PC entries (padded as NP), and `stop` (:end,
 :record or :mid: a switch inside a layer) and `flagged` (mid-layer checks while flagged as
 truncated).
+
+Normalised values (§2 "Normalised values", 2026-12-07; hard-cap plan step 6): `:camps` and
+`:campssrcpp` use the drivers' default, so the references normalise by default: the CAMPS part by `hardcap_reference`, PP's values
+divided by ⟨ψ_switch|ψ_switch⟩. `:camps` and `:campssrcpp` also hold `discw` (layer => w, the
+CAMPS part's discarded weight, as the DW `_full` files hold it), and `:camps` its values `evs`
+(the spec's campssrc by `hardcap_reference` without the hard cap or a budget). `discw` is kept
+out of `res`, so the premises comparing `res` don't see rounding-level differences of w.
 """
 function method_refs(εZv, εYv, terms; N, tmax, methods = METHODS_ALL, campspp_χ, campssrcpp_χ,
                      thl_pp = 1e-14, camps_thl = 1e-12, camps_crit = :chi3, camps_strat = :snake,
                      mps_thl = 1e-15, srcpp_camps_thl = 1e-12, srcpp_crit = :chi3,
-                     srcpp_strat = :snake, srcpp_hardcap = SRCPP_DEFAULT_HC)
+                     srcpp_strat = :snake, srcpp_hardcap = SRCPP_DEFAULT_HC,
+                     normalized = true)
   g, ϕ = spec_rotations(εZv, εYv, tmax, N)
   L = kim_spec_L(N)
   le = [L * l for l in 1:tmax]
@@ -225,20 +244,25 @@ function method_refs(εZv, εYv, terms; N, tmax, methods = METHODS_ALL, campspp_
   end
   if "campssrcpp" in methods
     c = hardcap_reference(computationalcamps(N, neel), g, ϕ, srcpp_camps_thl, O; χmax = campssrcpp_χ,
-      criterion = srcpp_crit, strategy = srcpp_strat, layer_ends = le, hardcap = srcpp_hardcap)
+      criterion = srcpp_crit, strategy = srcpp_strat, layer_ends = le, hardcap = srcpp_hardcap, normalized)
     _, evp, nt, pw, pc = pauliprop_circuit_dynamics(c.ψ, c.s, g, ϕ, thl_pp, big, O; layer_ends = le, track = true)
+    normalized && (evp = evp ./ LinearAlgebra.norm(c.ψ)^2)
     base = composed(c.bonddims, nt, c.s)
     lc = length(c.bonddims) - 1                  # PW, PC padded as NP: hand-over entry at layer lc
     res = merge(base.res, Dict("PW" => Dict(lc + k - 1 => pw[k] for k in eachindex(pw)),
                                "PC" => Dict(lc + k - 1 => pc[k] for k in eachindex(pc))))
     out["campssrcpp"] = (stopvals = base.stopvals, switch = c.s, res,
-                         evs = Float64.([c.evs; real.(evp)]), stop = c.stop, flagged = c.flagged)
+                         evs = Float64.([c.evs; real.(evp)]), stop = c.stop, flagged = c.flagged,
+                         discw = Dict(l - 1 => c.discw[l] for l in eachindex(c.discw)))
   end
   if "camps" in methods
     _, _, _, bds = campssrc_circuit_dynamics(computationalcamps(N, neel), g, ϕ, camps_thl, O;
       criterion = camps_crit, strategy = camps_strat, layer_ends = le, track = true)
     d = Dict(l - 1 => bds[l] for l in eachindex(bds))
-    out["camps"] = (stopvals = d, res = Dict("bd" => d), switch = nothing)
+    c = hardcap_reference(computationalcamps(N, neel), g, ϕ, camps_thl, O; χmax = nothing, hardcap = false,
+      criterion = camps_crit, strategy = camps_strat, layer_ends = le, normalized)
+    out["camps"] = (stopvals = d, res = Dict("bd" => d), switch = nothing, evs = c.evs,
+                    discw = Dict(l - 1 => c.discw[l] for l in eachindex(c.discw)))
   end
   if "mps" in methods
     mps0 = MPS(ComplexF64, siteinds("Qubit", N), [j in neel ? "1" : "0" for j in 1:N])
@@ -414,6 +438,41 @@ function check_hardcap_param(dir, v::Bool)
 end
 
 """
+§2 DW files (normalised values, hard-cap plan step 6): among `methods`,
+`resources_kim_DW[_full|_peak]_<m>.txt` exist for exactly `:camps` and `:campssrcpp`; each has
+the layout of the bd file of the same kind (its comment lines are bd's with `bond dim.` →
+`discarded weight`, and per pair block the same rows, compared by their first column); the
+`_full` values = `want(m, pair)` (layer => w; atol 1e-12, rtol 1e-10).
+"""
+function check_dw(dir, methods, pairs, want)
+  r = Dict{String, Bool}()
+  comments(path) = [l for l in readlines(path) if startswith(l, '#')]
+  firstcol(path) = [(b, [split(l)[1] for l in lines if !startswith(l, '#')]) for (b, lines) in pair_blocks(path)]
+  for m in methods
+    has = m in ("camps", "campssrcpp")
+    for kind in ("", "_full", "_peak")
+      bd = joinpath(dir, "resources_kim_bd$(kind)_$m.txt")
+      dw = joinpath(dir, "resources_kim_DW$(kind)_$m.txt")
+      r["$m: resources_kim_DW$(kind)_$m.txt $(has ? "exists" : "absent")"] = isfile(dw) == has
+      (has && isfile(dw) && isfile(bd)) || continue
+      r["$m: DW$(kind) comment lines = bd's with bond dim. → discarded weight"] =
+        comments(dw) == replace.(comments(bd), "bond dim." => "discarded weight") &&
+        any(occursin("discarded weight", l) for l in comments(dw))
+      r["$m: DW$(kind) rows = bd's rows"] = firstcol(dw) == firstcol(bd) && !isempty(firstcol(dw))
+    end
+    has || continue
+    fr = full_runs(joinpath(dir, "resources_kim_DW_full_$m.txt"))
+    r["$m: resources_kim_DW_full = reference"] = fr !== nothing && [b[1] for b in fr] == pairkey.(pairs) &&
+      all(begin
+        got, w = layerdict(rs[1][2], rs[1][3]), want(m, p)
+        length(rs) == 1 && sort(collect(keys(got))) == sort(collect(keys(w))) &&
+          all(isapprox(got[l], w[l]; atol = 1e-12, rtol = 1e-10) for l in keys(w))
+      end for ((_, rs), p) in zip(fr, pairs))
+  end
+  return r
+end
+
+"""
 Run the script with `args`, expecting a refusal before any output: a nonzero exit, stderr
 matching `pattern` (it names the offending parameter), and `outdir` not created.
 """
@@ -561,6 +620,60 @@ end
     write(joinpath(dir, "d.txt"), "# N=6\n# observable=parities campssrcpp_χ=128\n")         # not on the first line
     @test !any(values(check_param_tokens(dir, ["observable=parities", "campssrcpp_χ=128"])))
   end
+  # check_dw (step 6): bd and DW files of :camps and :campssrcpp by hand, the layouts of §2
+  # (profile, _full, _peak), two pairs, one run; :pp without either. Then single faults.
+  let dps = [(0.2, 0.3), (0.0, 0.0)]
+    w = Dict((m, p) => Dict(0 => 0.0, 1 => (p == dps[1] ? 0.125 : 1e-16), 2 => (p == dps[1] ? 0.25 : -1e-16))
+             for m in ("camps", "campssrcpp"), p in dps)
+    want(m, p) = w[(m, p)]
+    par = "# methods=camps,campssrcpp,pp N=6  \n"
+    files(k, m) = Dict(
+      "" => par * "# Cycle [layer, mean $k, std. err., max-run $k, n. of runs; one block per pair]\n\n\n" *
+        join(["# ε_Y = $(p[1]), ε_Z = $(p[2]), max sample = 1\n" *
+              join(["$l $(k == "bond dim." ? 1 : w[(m, p)][l]) NaN 1 1\n" for l in 0:2]) * "\n\n" for p in dps]),
+      "_full" => par * "# Cycle [layer, $k; one block per run (# sample r), one set per pair]\n\n\n" *
+        join(["# ε_Y = $(p[1]), ε_Z = $(p[2])\n# sample 1\n" *
+              join(["$l\t$(k == "bond dim." ? 1 : w[(m, p)][l])\n" for l in 0:2]) * "\n\n" for p in dps]),
+      "_peak" => par * "# Cycle [run, peak $k; one block per pair]\n\n\n" *
+        join(["# ε_Y = $(p[1]), ε_Z = $(p[2])\n1 $(k == "bond dim." ? 1 : w[(m, p)][2])\n\n\n" for p in dps]))
+    function write_dw(dir)
+      for m in ("camps", "campssrcpp"), kind in ("", "_full", "_peak")
+        write(joinpath(dir, "resources_kim_bd$(kind)_$m.txt"), files("bond dim.", m)[kind])
+        write(joinpath(dir, "resources_kim_DW$(kind)_$m.txt"), files("discarded weight", m)[kind])
+      end
+    end
+    ms = ["camps", "campssrcpp", "pp"]
+    mktempdir() do dir
+      write_dw(dir)
+      r = check_dw(dir, ms, dps, want)
+      @test length(r) == 2 * (1 + 3 * 3) + 3 && all(values(r))
+      # Faults: a DW file for :pp; a bd-style header left in a DW file; a missing row; a wrong
+      # value; the pairs swapped; a DW file missing
+      write(joinpath(dir, "resources_kim_DW_full_pp.txt"), "")
+      @test !check_dw(dir, ms, dps, want)["pp: resources_kim_DW_full_pp.txt absent"]
+    end
+    for (fault, key) in [
+        (d -> write(joinpath(d, "resources_kim_DW_peak_camps.txt"), files("bond dim.", "camps")["_peak"]),
+         "camps: DW_peak comment lines = bd's with bond dim. → discarded weight"),
+        (d -> write(joinpath(d, "resources_kim_DW_campssrcpp.txt"),
+                    replace(files("discarded weight", "campssrcpp")[""], r"\n2 [^\n]*\n" => "\n")),
+         "campssrcpp: DW rows = bd's rows"),
+        (d -> write(joinpath(d, "resources_kim_DW_full_camps.txt"),
+                    replace(files("discarded weight", "camps")["_full"], "2\t0.25" => "2\t0.2500001")),
+         "camps: resources_kim_DW_full = reference"),
+        (d -> rm(joinpath(d, "resources_kim_DW_full_campssrcpp.txt")),
+         "campssrcpp: resources_kim_DW_full_campssrcpp.txt exists")]
+      mktempdir() do dir
+        write_dw(dir)
+        fault(dir)
+        @test !get(check_dw(dir, ms, dps, want), key, true)
+      end
+    end
+    mktempdir() do dir
+      write_dw(dir)
+      @test !check_dw(dir, ms, reverse(dps), want)["camps: resources_kim_DW_full = reference"]
+    end
+  end
   for (name, kw, key) in [
       ("a timing file", (extra = d -> write(joinpath(d, "comptime_kim.txt"), ""),), "no timing files (comptime/gctime)"),
       ("a log file", (extra = d -> write(joinpath(d, "kim_N6_pp_log.txt"), ""),), "no log files"),
@@ -692,6 +805,8 @@ if SLOW
       merge!(checks, check_pwpc(out1, PAIRS, p -> refs[p]["campssrcpp"]))
       merge!(checks, check_hardcap_param(out1, true))
       checks["no eps_kim.txt under :uniform"] = !isfile(joinpath(out1, "eps_kim.txt"))
+      # DW files (step 6; exact regime, so w at the rounding drift)
+      merge!(checks, check_dw(out1, METHODS_ALL, PAIRS, (m, p) -> refs[p][m].discw))
       test_checks(checks)
     end
 
@@ -1169,6 +1284,64 @@ if SLOW
         end
         merge!(checks, check_pwpc(out, PAIRS, p -> nohc_refs[p]))
         merge!(checks, check_hardcap_param(out, false))
+        test_checks(checks)
+      end
+    end
+
+    # 12. Normalised values (§2 "Normalised values", hard-cap plan step 6): `:camps` and
+    # `:campssrcpp` at camps_thl = campssrcpp_camps_thl = 1e-2 (truncating; the run-10 pairs,
+    # t_max = 6, campssrcpp_χ = 8, other CAMPS settings at their defaults). Values = the
+    # normalised references (`method_refs`: the CAMPS part divided by ⟨ψ|ψ⟩, PP by
+    # ⟨ψ_switch|ψ_switch⟩), DW files as `check_dw` with the references' w. The parameter line
+    # has no `normalized` token (the script has no such parameter).
+    @testset "12. truncating CAMPS thresholds: normalised values, DW files" begin
+      ps12, t12, χ12 = [(0.0, 0.3), (0.2, 0.3)], 6, 8
+      ref12(; kw...) = Dict(p => method_refs(deviations(:uniform, 1, p, N)..., Z14; N, tmax = t12,
+        methods = ["camps", "campssrcpp"], campspp_χ = CAMPSPP_χ, campssrcpp_χ = χ12, camps_thl = 1e-2,
+        srcpp_camps_thl = 1e-2, kw...) for p in ps12)
+      want = ref12()
+      @testset "premises" begin
+        # Normalising shows in both methods, w is visibly > 0, and :campssrcpp hands over to PP
+        unnorm, norm12 = ref12(; normalized = false), ref12(; normalized = true)
+        for m in ("camps", "campssrcpp")
+          @test any(maxabsdiff(norm12[p][m].evs, unnorm[p][m].evs) > 1e-3 for p in ps12)
+          @test any(maximum(values(norm12[p][m].discw)) > 1e-3 for p in ps12)
+          @test all(length(want[p][m].evs) == t12 + 1 for p in ps12)
+        end
+        @test any(L <= want[p]["campssrcpp"].switch < L * t12 for p in ps12)
+        # PP's values, divided by ⟨ψ_switch|ψ_switch⟩, differ from undivided ones (a script
+        # whose PP part is not normalised fails)
+        @test any(begin
+            nc = length(norm12[p]["campssrcpp"].res["bd"])
+            maxabsdiff(norm12[p]["campssrcpp"].evs[nc+1:end], unnorm[p]["campssrcpp"].evs[nc+1:end]) > 1e-3
+          end for p in ps12)
+      end
+      script_group("12. script run") do
+        out = joinpath(dir, "truncating")
+        code, so, err = run_script(SCRIPT, "N=$N", "t_max=$t12", "methods=camps,campssrcpp", pair_args(ps12)...,
+          "campssrcpp_χ=$χ12", "campssrcpp_thl=1e-14", HUGE..., "camps_thl=1e-2", "campssrcpp_camps_thl=1e-2",
+          "observable=string", "outdir=$out")
+        @test code == 0
+        code == 0 || (@info "Dynamics_kim.jl (truncating CAMPS thresholds) failed" so err; return)
+        ms = ["camps", "campssrcpp"]
+        checks, _ = check_run(out; methods = ms, pairs = ps12, samples = 1, obs_hdr = "P = Z1 Z4",
+          ev = "⟨P⟩", dense = (i, p) -> nothing, dense_methods = String[], stops = (m, p, r) -> (t12, 0),
+          tmax = t12)
+        for m in ms
+          fr = full_runs(onefile(out, Regex("^evs_kim_$(m)_[^_]+_full\\.txt\$")))
+          checks["$m: per-run values = the normalised reference"] = fr !== nothing &&
+            [b[1] for b in fr] == pairkey.(ps12) && all(length(rs) == 1 && rs[1][2] == 0:t12 &&
+              maxabsdiff(rs[1][3], want[p][m].evs) <= 1e-10 for ((_, rs), p) in zip(fr, ps12))
+          fb = full_runs(joinpath(out, "resources_kim_bd_full_$m.txt"))
+          checks["$m: resources_kim_bd_full = reference"] = fb !== nothing &&
+            [b[1] for b in fb] == pairkey.(ps12) && all(length(rs) == 1 &&
+              layerdict(rs[1][2], round.(Int, rs[1][3])) == want[p][m].res["bd"] for ((_, rs), p) in zip(fb, ps12))
+        end
+        merge!(checks, check_switch(out, "campssrcpp", ps12, 1, L * t12, (p, r) -> switch_want(want[p]["campssrcpp"], t12)))
+        checks["no `normalized` token in any parameter line"] = all(
+          !any(startswith(tok, "normalized") for tok in split(first(eachline(joinpath(out, f)))))
+          for f in readdir(out) if endswith(f, ".txt"))
+        merge!(checks, check_dw(out, ms, ps12, (m, p) -> want[p][m].discw))
         test_checks(checks)
       end
     end

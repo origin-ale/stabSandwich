@@ -18,7 +18,15 @@
 # check), :nodisentangle (stop without disentangling first), :soft (disentangle, never stop
 # mid-layer), :atrecords (also run the hard-cap disentangler at record points, so twice
 # there), :noflag (mid-layer disentangler ignores the truncation flag), :before (check before
-# the gate instead of after it), :nonclifford (check only after non-Clifford gates).
+# the gate instead of after it), :nonclifford (check only after non-Clifford gates),
+# :neverflag (the truncation flag is never set: what a driver that renormalised its state in
+# place would do; normalised-values step).
+#
+# Normalised values (§2 "Normalised values", 2026-12-07): with `normalized = true` each value
+# is ⟨ψ|O|ψ⟩/⟨ψ|ψ⟩ (computed here as ⟨ψ|O|ψ⟩ divided by norm(ψ)², not with the
+# `normalized` keyword of `expectation`), and `discw` holds w = 1 − ⟨ψ|ψ⟩/⟨ψ(0)|ψ(0)⟩ on the
+# state each value is evaluated on (t = 0 and each record point, before the disentangler).
+# The default is the drivers' (§2: campssrc and campssrcpp normalise by default).
 
 import MagicTensors
 import QuantumClifford
@@ -30,12 +38,14 @@ hc_isclifford(ϕ) = abs(ϕ - round(ϕ / (π / 4)) * (π / 4)) <= 1e-10
 
 """
 `hardcap_reference(ψ0, gates, phases, thl, O; χmax, criterion = :entangle,
-strategy = :brickwork, layer_ends = nothing, hardcap = true, variant = :spec)`
+strategy = :brickwork, layer_ends = nothing, hardcap = true, variant = :spec,
+normalized = true)`
 
 The spec's campssrc run with the hard cap, on a copy of the QubitCAMPS ψ0 (`gates` are
 `pp.PauliRotation`s, phases in the exp(iϕP) convention, `O` a `pp.PauliSum`). Returns a
 NamedTuple: `ψ` (the final state), `s` (the last gate applied), `evs` (real ⟨O⟩ at t = 0 and
-each record point reached), `bonddims` (t = 0 and each record point, after the disentangler),
+each record point reached; divided by ⟨ψ|ψ⟩ if `normalized`), `discw` (the discarded weight
+at the same points), `bonddims` (t = 0 and each record point, after the disentangler),
 `stop` (:end, :record or :mid), and counts of what happened at the mid-layer checks:
 `fired` (bond dimension ≥ χmax after a gate that is not a record point), `rescued` (the
 disentangler brought it below χmax and the run went on), `flagged` (fired while flagged as
@@ -44,7 +54,7 @@ truncated, so no disentangler), `equal` (fired with bond dimension exactly χmax
 """
 function hardcap_reference(ψ0, gates, phases, thl, O; χmax, criterion = :entangle,
                            strategy = :brickwork, layer_ends = nothing, hardcap = true,
-                           variant = :spec)
+                           variant = :spec, normalized = true)
   χmax = something(χmax, typemax(Int))     # nothing: no budget (hardcap = false only)
   ψ = deepcopy(ψ0)
   N = MagicTensors.nsites(ψ)
@@ -55,10 +65,12 @@ function hardcap_reference(ψ0, gates, phases, thl, O; χmax, criterion = :entan
   end
   bd() = CampsPP.DisentangleCAMPS.bonddim(ψ)
   de!() = MagicTensors.disentangle!(sweep_disentangler(criterion, strategy, N; min_diff = 6), ψ)
-  ev() = real(MagicTensors.expectation(ψ, O))
   norm0_sq = LinearAlgebra.norm(ψ)^2
+  ev() = real(MagicTensors.expectation(ψ, O)) / (normalized ? LinearAlgebra.norm(ψ)^2 : 1)
+  dw() = 1 - LinearAlgebra.norm(ψ)^2 / norm0_sq
   truncated = false
   evs = Float64[ev()]
+  discw = Float64[dw()]
   bonddims = Int[bd()]
   fired = rescued = flagged = equal = disentangled = 0
   stop = :end
@@ -89,9 +101,10 @@ function hardcap_reference(ψ0, gates, phases, thl, O; χmax, criterion = :entan
     end
     s = i
     QuantumClifford.apply!(ψ, QuantumClifford.PauliOperator(getpauli(gates[i], N)), phases[i], thl)
-    truncated |= LinearAlgebra.norm(ψ)^2 < norm0_sq * (1 - thl)
+    truncated |= variant != :neverflag && LinearAlgebra.norm(ψ)^2 < norm0_sq * (1 - thl)
     if isrec[i]
       push!(evs, ev())
+      push!(discw, dw())
       truncated || de!()
       hardcap && variant == :atrecords && bd() >= χmax && !truncated && de!()
       push!(bonddims, bd())
@@ -106,5 +119,5 @@ function hardcap_reference(ψ0, gates, phases, thl, O; χmax, criterion = :entan
       end
     end
   end
-  return (; ψ, s, evs, bonddims, stop, fired, rescued, flagged, equal, disentangled)
+  return (; ψ, s, evs, discw, bonddims, stop, fired, rescued, flagged, equal, disentangled)
 end

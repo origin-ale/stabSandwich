@@ -270,12 +270,16 @@ const HC_χS = (2, 4, 8, 16)
   # Reference: the CAMPS part from the reference loop with χmax = χ, then the tested PP
   # continuation from its state after s_switch gates (exact PP: thl = 0, no Nmax).
 
-  function hc_srcpp_reference(ψ0, χ, camps_thl, thl, Nmax, g, ϕ, O; criterion, strategy, layer_ends)
-    r = hardcap_reference(ψ0, g, ϕ, camps_thl, O; χmax = χ, criterion, strategy, layer_ends)
+  # Values normalised as the drivers' default (§2 "Normalised values"):
+  # the CAMPS part by the reference loop, PP's unnormalised values divided by ⟨ψ_switch|ψ_switch⟩.
+  function hc_srcpp_reference(ψ0, χ, camps_thl, thl, Nmax, g, ϕ, O; criterion, strategy, layer_ends,
+                              normalized = true)
+    r = hardcap_reference(ψ0, g, ϕ, camps_thl, O; χmax = χ, criterion, strategy, layer_ends, normalized)
     s, evs_p, nterms, avgweights, avgcoeffs = pauliprop_circuit_dynamics(r.ψ, r.s, g, ϕ, thl, Nmax, O;
       layer_ends, track = true)
+    normalized && (evs_p = evs_p ./ norm(r.ψ)^2)
     return (evs = [r.evs; evs_p], s, bonddims = r.bonddims, nterms, avgweights, avgcoeffs, s_switch = r.s,
-            stop = r.stop)
+            stop = r.stop, discw = r.discw)
   end
   function hc_srcpp_run(args...; kw...)
     evs, s, bonddims, nterms, avgweights, avgcoeffs, s_switch =

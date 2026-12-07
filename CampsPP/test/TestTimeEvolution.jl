@@ -469,16 +469,18 @@ Base.isnan(::FlipDL) = false
     O = test_observable(N, ones)
     ref = dense_dynamics(N, ones, gates, phases, O, layer_ends)
     ψ0 = computationalcamps(T, N, ones)
+    # The unnormalised values (`normalized = false`; the default before 2026-12-07), on which
+    # this ladder was checked (§6 "Truncated regime")
     runs = map((1e-1, 3e-2, 1e-2, 3e-3, 1e-15)) do thl_camps
       campssrc_circuit_dynamics(ψ0, gates, phases, thl_camps, O;
-        criterion = :chi3, strategy = :snake, layer_ends)[3]
+        criterion = :chi3, strategy = :snake, layer_ends, normalized = false)[3]
     end
     @test all(length(evs) == length(ref) for evs in runs)
     errs = [maxabsdiff(evs, ref) for evs in runs]
     @test errs[end] <= EXACT_ATOL
     @test errs[1] > 1e-3
     @test nonincreasing(errs)
-    # More than one threshold truncates, by different amounts. (The expectation is not
+    # More than one threshold truncates, by different amounts. (These values are not
     # normalised, so part of the error is the norm lost to the cutoff.)
     @test length(unique(round.(errs[errs .> 1e-6]; sigdigits = 3))) >= 2
   end
@@ -574,8 +576,8 @@ Base.isnan(::FlipDL) = false
 
       run_pp(T, phases) = campspp_circuit_dynamics(computationalcamps(T, N, ones), χ_campspp,
         thl_campspp, Nmax_campspp, gates, phases, O; layer_ends = le, track = true)
-      run_src(T, phases) = campssrc_circuit_dynamics(computationalcamps(T, N, ones), gates, phases,
-        thl_camps, O; criterion = :chi3, strategy = :snake, layer_ends = le, track = true)
+      run_src(T, phases; nk = (; normalized = false)) = campssrc_circuit_dynamics(computationalcamps(T, N, ones),
+        gates, phases, thl_camps, O; criterion = :chi3, strategy = :snake, layer_ends = le, track = true, nk...)
 
       pp0 = Dict(T => run_pp(T, undoped)[1] for T in STATE_TYPES)
       # undoped runs against the exact SWAP result
@@ -593,10 +595,13 @@ Base.isnan(::FlipDL) = false
           @test all(==(1), bds) && k == 0          # frame-dependent: nothing was added
         end
         # The truncating method sends every doped gate through an SVD and never
-        # renormalises, and `expectation` is not normalised (CONVENTIONS.md §5). Over a few
-        # hundred doped gates the norm drifts by rounding (measured 4e-12 on norm² at 23
-        # layers), which scales ⟨O⟩ ≈ 30 by the same factor. So: the norm stays within 1e-10
-        # of 1, each layer agrees up to that drift, and the normalised final value agrees.
+        # renormalises its state (CONVENTIONS.md §6 "Norm drift"). Over a few hundred doped
+        # gates the norm drifts by rounding (measured 4e-12 on norm² at 23 layers). With
+        # `normalized = false` that drift scales ⟨O⟩ ≈ 30 by the same factor. So: the norm
+        # stays within 1e-10 of 1, each layer agrees up to that drift, and the final value
+        # divided by norm² agrees. With the default `normalized = true` (§2 "Normalised
+        # values") the values are divided by ⟨ψ|ψ⟩: equal to the unnormalised ones divided
+        # by 1 − w (norm² of the input is 1), and the drift shows in w instead.
         @testset "campssrc, $(stackname(T))" for T in STATE_TYPES
           ψsrc, _, src, srcbds = run_src(T, phases)
           drift = abs(norm(ψsrc)^2 - 1)
@@ -604,6 +609,12 @@ Base.isnan(::FlipDL) = false
           @test all(abs.(src .- src0[T]) .<= EXACT_ATOL .+ abs.(src0[T]) .* drift)
           @test abs(src[end] / norm(ψsrc)^2 - src0[T][end]) <= EXACT_ATOL
           @test all(==(1), srcbds)                 # frame-dependent
+          ψn, _, srcn, bdsn, w = run_src(T, phases; nk = (; normalized = true))
+          @test bdsn == srcbds && norm(ψn) == norm(ψsrc)        # only the values change
+          @test length(w) == length(srcn) && maximum(abs, w) <= EXACT_ATOL
+          @test abs(w[end] - (1 - norm(ψsrc)^2)) <= 1e-13     # w before, the state after the disentangler
+          @test all(abs.(srcn .- src ./ (1 .- w)) .<= 1e-12 .* abs.(src) .+ 1e-14)
+          @test maxabsdiff(srcn, src0[T]) <= EXACT_ATOL
         end
       end
     end
@@ -978,13 +989,18 @@ Base.isnan(::FlipDL) = false
   # Reference: the spec's definition, composed from the two drivers it names (both tested
   # above): campssrc with χmax = χ, then PP from campssrc's state after s_switch gates.
 
+  # Normalisation (§2 "Normalised values", 2026-12-07): `normalized` defaults to the drivers'
+  # (true). campssrc normalises its own values (tested in TestNormalized.jl); PP's
+  # are computed unnormalised and divided by ⟨ψ_switch|ψ_switch⟩ here.
   "campssrcpp as §2 defines it, from `campssrc_circuit_dynamics` and `pauliprop_circuit_dynamics`."
   function srcpp_reference(ψ0, χ, camps_thl, thl, Nmax, gates, phases, O;
-                           criterion = :entangle, strategy = :brickwork, layer_ends = nothing)
+                           criterion = :entangle, strategy = :brickwork, layer_ends = nothing,
+                           normalized = true)
     ψs, s_switch, evs_c, bonddims = campssrc_circuit_dynamics(ψ0, gates, phases, camps_thl, O;
-      criterion, strategy, layer_ends, χmax = χ, track = true)
+      criterion, strategy, layer_ends, χmax = χ, track = true, normalized)
     s, evs_p, nterms, avgweights, avgcoeffs = pauliprop_circuit_dynamics(
       ψs, s_switch, gates, phases, thl, Nmax, O; layer_ends, track = true)
+    normalized && (evs_p = evs_p ./ norm(ψs)^2)
     return (evs = [evs_c; evs_p], s, bonddims, nterms, avgweights, avgcoeffs, s_switch)
   end
 
@@ -1140,21 +1156,25 @@ Base.isnan(::FlipDL) = false
     @test nseen >= 1
   end
 
-  # §2 "Neither part normalises": with a truncating camps_thl the switch state has norm < 1,
-  # and PP evaluates on it as it is. (Every other call here uses camps_thl ≤ 1e-11, where the
-  # norm is 1 to rounding, so a normalising driver would pass them.) KIM N = 6, 3 layers,
-  # (ε_Z, ε_Y) = (0.3, −0.2), χ = 2: switch at layer 1 with camps_thl = 0.2.
-  @testset "campssrcpp: neither part normalises (truncating camps_thl)" begin
+  # §2 "Values", with `normalized = false` (since 2026-12-07; the default before): neither part
+  # normalises. With a truncating camps_thl the switch state has norm < 1, and PP evaluates on
+  # it as it is. (Every other call here uses camps_thl ≤ 1e-11, where the norm is 1 to
+  # rounding, so a normalising driver would pass them.) KIM N = 6, 3 layers,
+  # (ε_Z, ε_Y) = (0.3, −0.2), χ = 2: switch at layer 1 with camps_thl = 0.2. The default
+  # (`normalized = true`) is tested on the same configuration in TestNormalized.jl.
+  @testset "campssrcpp: normalized = false, neither part normalises (truncating camps_thl)" begin
     N, t = 6, 3
     gates, phases = kim_pp_circuit(0.3, t, N; εY = -0.2)
     rec = [kim_spec_L(N) * l for l in 1:t]
     ones, O = kim_neel(N), kp_obs(N)
     ψ0 = computationalcamps(N, ones)
     camps_thl = 0.2
-    ψs, s_switch, = campssrc_circuit_dynamics(ψ0, gates, phases, camps_thl, O; layer_ends = rec, χmax = 2)
+    ψs, s_switch, = campssrc_circuit_dynamics(ψ0, gates, phases, camps_thl, O; layer_ends = rec, χmax = 2,
+      normalized = false)
     @test 0 < s_switch < rec[end]                           # premise: PP records something
     @test abs(norm(ψs)^2 - 1) > 0.1                          # premise: the switch state is not normalised
-    want = srcpp_reference(ψ0, 2, camps_thl, 0.0, typemax(Int), gates, phases, O; layer_ends = rec)
+    want = srcpp_reference(ψ0, 2, camps_thl, 0.0, typemax(Int), gates, phases, O; layer_ends = rec,
+      normalized = false)
     @test want.s_switch == s_switch
     # Negative: values of a normalised switch state (PP's values divided by norm², since PP's
     # values are linear in |ψ⟩⟨ψ|) differ from the reference's
@@ -1162,7 +1182,8 @@ Base.isnan(::FlipDL) = false
     @test npp >= 1
     pp_vals = want.evs[end-npp+1:end]
     @test maxabsdiff(pp_vals, pp_vals ./ norm(ψs)^2) > 1e-2
-    @test same_srcpp(srcpp_run(ψ0, 2, camps_thl, 0.0, typemax(Int), gates, phases, O; layer_ends = rec), want)
+    @test same_srcpp(srcpp_run(ψ0, 2, camps_thl, 0.0, typemax(Int), gates, phases, O; layer_ends = rec,
+      normalized = false), want)
   end
 
   @testset "campssrcpp_circuit_dynamics: output file" begin
