@@ -46,13 +46,14 @@ nqubits_state(ψ::mt.QubitCAMPS) = mt.nsites(ψ)
 "Convert a PauliPropagation `PauliSum` to the `MagicTensors.QubitPauliSum` that `expectation_value` accepts. Call once, before the time loop, in CAMPS evolution."
 convert_observable(::mt.QubitCAMPS, obs::pp.PauliSum) = mt.QubitPauliSum(obs)
 
-"""```expectation_value(ψ, obs)```
+"""```expectation_value(ψ, obs; normalized = false)```
 
-⟨ψ|obs|ψ⟩, not normalised, possibly complex. On a `QubitCAMPS`, `obs` is a \
-`MagicTensors.QubitPauliSum` (see `convert_observable`) or a PauliPropagation `PauliSum` \
-(through the `mt.expectation` seam in MagicTensorsPauliPropagation.jl); on an MPS, a \
-`QubitPauliSum`."""
-expectation_value(ψ::mt.QubitCAMPS, obs) = mt.expectation(ψ, obs)
+⟨ψ|obs|ψ⟩, possibly complex; divided by ⟨ψ|ψ⟩ only with ```normalized = true``` (CAMPS \
+states only). On a `QubitCAMPS`, `obs` is a `MagicTensors.QubitPauliSum` (see \
+`convert_observable`) or a PauliPropagation `PauliSum` (through the `mt.expectation` seam in \
+MagicTensorsPauliPropagation.jl); on an MPS, a `QubitPauliSum`."""
+expectation_value(ψ::mt.QubitCAMPS, obs; normalized::Bool = false) =
+  mt.expectation(ψ, obs; normalized = normalized)
 expectation_value(ψ::ITensorMPS.MPS, obs::mt.QubitPauliSum) = mt.expectation(ψ, obs)
 
 # == Append expectation values ==========================================================
@@ -64,16 +65,18 @@ Record one value: push ```real(ev)``` to ```out_array``` and, unless ```out_file
 ```nothing```, append ```i<TAB>real(ev)``` to it. The value is \
 ```expectation_value(state, obs)``` for a `QubitCAMPS` or MPS ```state```, or the overlap \
 of ```obs``` with the computational basis state that has 1s at ```state``` when \
-```state``` is a vector of qubit indices (PauliPropagation's ```overlapwithcomputational```)."""
+```state``` is a vector of qubit indices (PauliPropagation's ```overlapwithcomputational```). \
+For a `QubitCAMPS` the keyword ```normalized``` (default ```false```) divides it by ⟨ψ|ψ⟩."""
 function append_expectation!(
-out_array::Vector, out_file::AbstractString, ψ::mt.QubitCAMPS, obs, i::Integer)
-  ev = expectation_value(ψ, obs)
+out_array::Vector, out_file::AbstractString, ψ::mt.QubitCAMPS, obs, i::Integer;
+normalized::Bool = false)
+  ev = expectation_value(ψ, obs; normalized = normalized)
   append_expectation!(out_array, out_file, ev, i)
 end
 
 function append_expectation!(
-out_array::Vector, ::Nothing, ψ::mt.QubitCAMPS, obs, i::Integer)
-  ev = expectation_value(ψ, obs)
+out_array::Vector, ::Nothing, ψ::mt.QubitCAMPS, obs, i::Integer; normalized::Bool = false)
+  ev = expectation_value(ψ, obs; normalized = normalized)
   push!(out_array, real(ev))
 end
 
@@ -180,6 +183,10 @@ The drivers' wall-time check (test/CONVENTIONS.md §2 "Deadline"): ```false``` f
 deadline_passed(::Nothing) = false
 deadline_passed(deadline::Real) = time() >= deadline
 
+"Refuse a `normalized` keyword that is not a `Bool` (test/CONVENTIONS.md §2 \"Normalised values\")."
+check_normalized(normalized) = normalized isa Bool ||
+  throw(ArgumentError("normalized must be a Bool, got $(repr(normalized))"))
+
 # == Circuit evolution ==================================================================
 #
 # Common to all `*_circuit_dynamics` functions (test/CONVENTIONS.md §2):
@@ -187,7 +194,9 @@ deadline_passed(deadline::Real) = time() >= deadline
 #   given the angle −2ϕ, as `pp.PauliRotation(θ)` is exp(−iθP/2));
 # - ⟨obs⟩ is recorded at t = 0 and at every record point: the gate indices in `layer_ends`,
 #   or every gate if `layer_ends = nothing`. Entry l + 1 of the result is the value after
-#   record point l. Values are real parts, not normalised by ⟨ψ|ψ⟩;
+#   record point l. Values are real parts, not normalised by ⟨ψ|ψ⟩, except in
+#   `campssrc_circuit_dynamics` and `campssrcpp_circuit_dynamics` (keyword `normalized`,
+#   default `true`) and the CAMPS-state `pauliprop_circuit_dynamics` with `normalized = true`;
 # - `output`, if given (not `nothing`), is a file to append each value to as
 #   `l<TAB>value` (create it first with `initialize_output`), then a
 #   `# … stopped at gate i (reason)` line and two blank lines;
@@ -283,7 +292,7 @@ end
 # PP is not started: no value, no stop line, s = s_switch, and with `track` the PP lists hold
 # only the hand-over entry. Returns what `pauliprop_circuit_dynamics` returns.
 function pp_part(ψ_switch, s_switch, dl_hit, gates, phases, thl, Nmax, obs, output;
-    showprogress, layer_ends, track, deadline)
+    showprogress, layer_ends, track, deadline, normalized = false)
   if dl_hit
     track && return s_switch, [], Int[length(obs)], Float64[meanweight(obs)],
       Float64[meancoeff(obs)]
@@ -291,10 +300,11 @@ function pp_part(ψ_switch, s_switch, dl_hit, gates, phases, thl, Nmax, obs, out
   end
   return pauliprop_circuit_dynamics(
     ψ_switch, s_switch, gates, phases, thl, Nmax, obs, output;
-    showprogress = showprogress, layer_ends = layer_ends, track = track, deadline = deadline)
+    showprogress = showprogress, layer_ends = layer_ends, track = track, deadline = deadline,
+    normalized = normalized)
 end
 
-"""```campssrcpp_circuit_dynamics(ψ, χ, camps_thl, thl, Nmax, gates, phases, obs[, output]; criterion = :entangle, strategy = :brickwork, showprogress = false, layer_ends = nothing, track = false, hardcap = false, deadline = nothing)```
+"""```campssrcpp_circuit_dynamics(ψ, χ, camps_thl, thl, Nmax, gates, phases, obs[, output]; criterion = :entangle, strategy = :brickwork, showprogress = false, layer_ends = nothing, track = false, hardcap = false, normalized = true, deadline = nothing)```
 
 CAMPS-PP whose CAMPS part is ```campssrc_circuit_dynamics``` (SVD apply of non-Clifford \
 gates with threshold ```camps_thl```, layer-end search disentangler with ```criterion``` \
@@ -303,20 +313,24 @@ and ```strategy```) instead of the analytical ```camps_circuit_dynamics``` \
 with campssrc and ```χmax = χ```, so the switch is at the first record point after t = 0 \
 at which the bond dimension, measured after the layer-end disentangler, is ≥ ```χ``` (an \
 integer ≥ 1); then ```pauliprop_circuit_dynamics``` (threshold ```thl```, budget \
-```Nmax```) continues from the campssrc state, not normalised, at gate ```s_switch + 1```. \
+```Nmax```) continues from the campssrc state at gate ```s_switch + 1```. \
 With ```hardcap = true``` (passed to campssrc) it can also switch after a gate inside a \
 layer at which the bond dimension is still ≥ ```χ``` after the hard-cap disentangler; PP's \
 first record point is then the end of that layer. Recording, ```output``` (both parts \
 write to it) and ```deadline``` as described at the top of this section (in TimeEvolution.jl); ```layer_ends```, ```showprogress``` and \
 ```deadline``` go to both parts. PP is not started if the deadline had passed at the CAMPS \
-part's last record point after t = 0.
+part's last record point after t = 0. With ```normalized = true``` (the default, passed to \
+both parts) campssrc divides each value by ⟨ψ|ψ⟩ at its record point and PP each of its \
+values by ⟨ψ_switch|ψ_switch⟩; the states are not renormalised. ```normalized = false``` \
+gives the unnormalised values of both parts (the values before the keyword existed).
 
 Returns ```(evs, s)```: campssrc's values from t = 0, then PP's, with no gap or repeat, and \
 the last gate applied. With ```track = true```, returns ```(evs, s, bonddims, nterms, \
-avgweights, avgcoeffs, s_switch)```: campssrc's bond dimensions (t = 0 and each of its \
+avgweights, avgcoeffs, s_switch, discw)```: campssrc's bond dimensions (t = 0 and each of its \
 record points), PP's number of terms, mean weight and mean |c| (the hand-over entry, then \
-one entry per PP record point), and the last gate of the CAMPS part (```length(gates)``` if \
-it reached the end of the circuit)."""
+one entry per PP record point), the last gate of the CAMPS part (```length(gates)``` if \
+it reached the end of the circuit), and campssrc's discarded weights (one per bond \
+dimension; PP's own truncation is not part of it)."""
 function campssrcpp_circuit_dynamics(
 ψ_ext::mt.QubitCAMPS,
 χ::Integer,
@@ -333,24 +347,28 @@ showprogress = false,
 layer_ends = nothing,
 track = false,
 hardcap = false,
+normalized = true,
 deadline = nothing)
+  check_normalized(normalized)
   hit = Ref(false)
   camps_out = campssrc_circuit_dynamics(
     ψ_ext, gates, phases, camps_thl, obs, output;
     criterion = criterion, strategy = strategy, showprogress = showprogress,
-    layer_ends = layer_ends, track = track, χmax = χ, hardcap = hardcap, deadline = deadline,
-    deadline_hit = hit)
+    layer_ends = layer_ends, track = track, χmax = χ, hardcap = hardcap,
+    normalized = normalized, deadline = deadline, deadline_hit = hit)
   ψ_switch, s_switch, evs_camps = camps_out
 
   pp_out = pp_part(ψ_switch, s_switch, hit[], gates, phases, thl, Nmax, obs, output;
-    showprogress = showprogress, layer_ends = layer_ends, track = track, deadline = deadline)
+    showprogress = showprogress, layer_ends = layer_ends, track = track, deadline = deadline,
+    normalized = normalized)
   s, evs_pp = pp_out
 
   evs_tot = []
   append!(evs_tot, evs_camps)
   append!(evs_tot, evs_pp)
 
-  track && return evs_tot, s, camps_out[4], pp_out[3], pp_out[4], pp_out[5], s_switch
+  track && return evs_tot, s, camps_out[4], pp_out[3], pp_out[4], pp_out[5], s_switch,
+    camps_out[5]
   return evs_tot, s
 end
 
@@ -369,11 +387,13 @@ showprogress = false,
 layer_ends = nothing,
 track = false,
 hardcap = false,
+normalized = true,
 deadline = nothing)
   return campssrcpp_circuit_dynamics(
     ψ_ext, χ, camps_thl, thl, Nmax, gates, phases, obs, nothing;
     criterion = criterion, strategy = strategy, showprogress = showprogress,
-    layer_ends = layer_ends, track = track, hardcap = hardcap, deadline = deadline)
+    layer_ends = layer_ends, track = track, hardcap = hardcap, normalized = normalized,
+    deadline = deadline)
 end
 
 """```camps_circuit_dynamics(ψ, gates, phases, χ, obs[, output]; showprogress = false, k = 0, layer_ends = nothing, track = false, deadline = nothing)```
@@ -468,7 +488,7 @@ deadline_hit = nothing)
   return ψ, k, i, evs_camps
 end
 
-"""```campssrc_circuit_dynamics(ψ, gates, phases, thl, obs[, output]; criterion = :entangle, strategy = :brickwork, showprogress = false, layer_ends = nothing, track = false, χmax = nothing, hardcap = false, deadline = nothing)```
+"""```campssrc_circuit_dynamics(ψ, gates, phases, thl, obs[, output]; criterion = :entangle, strategy = :brickwork, showprogress = false, layer_ends = nothing, track = false, χmax = nothing, hardcap = false, normalized = true, deadline = nothing)```
 
 CAMPS without analytical (per-gate) disentangling: non-Clifford gates go straight into the MPS
 with SVD truncation, while the search disentangler still runs at layer ends until truncation
@@ -480,8 +500,17 @@ runs until the run is flagged as truncated, i.e. once norm² < (1 − thl)·norm
 no longer runs. With an integer `χmax`, the run stops after the first record point at which the bond
 dimension (measured after the layer-end disentangler) is ≥ `χmax`; that value is still recorded. With
 the default `nothing` it runs to the end of the circuit. `deadline` is checked where `χmax` is (see
-the top of this section). Returns `(ψ, i, evs)`, plus the bond dimension at each record point if
-`track`; `i` is the last gate applied.
+the top of this section). Returns `(ψ, i, evs)`; `i` is the last gate applied. With `track`,
+returns `(ψ, i, evs, bonddims, discw)`: the bond dimension and the discarded weight
+w = 1 − ⟨ψ|ψ⟩/⟨ψ(0)|ψ(0)⟩ at t = 0 and at each record point (w of the state the value there was
+taken on, before the layer-end disentangler; not clamped, so rounding can make it slightly
+negative).
+
+With `normalized = true` (the default) each value is ⟨ψ|obs|ψ⟩/⟨ψ|ψ⟩ (test/CONVENTIONS.md §2
+"Normalised values"); `normalized = false` gives ⟨ψ|obs|ψ⟩, the values before the keyword
+existed. The state is never renormalised, so the truncation flag, the returned state and
+everything but the values are the same for both settings. A non-`Bool` `normalized` raises
+`ArgumentError`.
 
 With `hardcap = true` (needs an integer `χmax`), χmax also bounds the bond dimension between
 record points (test/CONVENTIONS.md §2 "Hard cap"): after every gate that is not a record point
@@ -510,12 +539,13 @@ layer_ends = nothing,
 track = false,
 χmax = nothing,
 hardcap = false,
+normalized = true,
 deadline = nothing)
   return campssrc_circuit_dynamics(
     ψ_ext, gates, phases, thl, obs, nothing;
     criterion = criterion, strategy = strategy,
     showprogress = showprogress, layer_ends = layer_ends, track = track, χmax = χmax,
-    hardcap = hardcap, deadline = deadline)
+    hardcap = hardcap, normalized = normalized, deadline = deadline)
 end
 
 function campssrc_circuit_dynamics(
@@ -532,9 +562,11 @@ layer_ends = nothing,
 track = false,
 χmax = nothing,
 hardcap = false,
+normalized = true,
 deadline = nothing,
 deadline_hit = nothing)
 
+  check_normalized(normalized)
   hardcap isa Bool ||
     throw(ArgumentError("hardcap must be a Bool, got $(repr(hardcap))"))
   hardcap && isnothing(χmax) &&
@@ -547,6 +579,7 @@ deadline_hit = nothing)
   layer = 0
   evs_camps = []
   bonddims = Int[]
+  discw = Float64[]   # discarded weight 1 − ‖ψ‖²/‖ψ(0)‖², with bonddims
   progress = ProgressLog("CAMPS (SVD) gate", M; enabled = showprogress, indent = 2)
   obs_mt = convert_observable(ψ, obs)
   layer_de = layer_disentangler(ψ, criterion, strategy, N)
@@ -560,8 +593,11 @@ deadline_hit = nothing)
   stopped = false
   dl_hit = false   # deadline passed at the last record point after t = 0
 
-  append_expectation!(evs_camps, output, ψ, obs_mt, 0)
+  # Values divided by ⟨ψ|ψ⟩ with `normalized`; the state itself is never renormalised, so
+  # the truncation flag and the discarded weight see the weight that apply! dropped
+  append_expectation!(evs_camps, output, ψ, obs_mt, 0; normalized = normalized)
   track && push!(bonddims, DisentangleCAMPS.bonddim(ψ))
+  track && push!(discw, 0.0)
   layer += 1
 
   while i < M
@@ -571,13 +607,15 @@ deadline_hit = nothing)
 
     apply!(ψ, gate, phase, thl)
 
-    if !truncated && norm(ψ)^2 < norm0_sq * (1 - thl)
+    norm_sq = norm(ψ)^2
+    if !truncated && norm_sq < norm0_sq * (1 - thl)
       truncated = true
     end
 
     # Gates after the last layer end are not record points
     if isnothing(layer_ends) || (layer <= length(layer_ends) && i == layer_ends[layer])
-      append_expectation!(evs_camps, output, ψ, obs_mt, layer)
+      append_expectation!(evs_camps, output, ψ, obs_mt, layer; normalized = normalized)
+      track && push!(discw, 1 - norm_sq / norm0_sq)   # the state the value was taken on
       truncated || layer_disentangle!(ψ, layer_de)
       track && push!(bonddims, DisentangleCAMPS.bonddim(ψ))
       layer += 1
@@ -606,11 +644,11 @@ deadline_hit = nothing)
     end
   end
 
-  track && return ψ, i, evs_camps, bonddims
+  track && return ψ, i, evs_camps, bonddims, discw
   return ψ, i, evs_camps
 end
 
-"""```pauliprop_circuit_dynamics(ψ, start_gate, gates, phases, thl, Nmax, obs[, output]; showprogress = false, layer_ends = nothing, track = false, deadline = nothing)```
+"""```pauliprop_circuit_dynamics(ψ, start_gate, gates, phases, thl, Nmax, obs[, output]; showprogress = false, layer_ends = nothing, track = false, deadline = nothing, normalized = false)```
 ```pauliprop_circuit_dynamics(onebitinds, gates, phases, thl, Nmax, obs[, output]; showprogress = false, layer_ends = nothing, track = false, deadline = nothing)```
 
 Pauli propagation (Heisenberg picture) of ```obs``` through the circuit, recording ⟨obs⟩ \
@@ -623,7 +661,8 @@ still recorded).
 
 - With a CAMPS ```ψ``` (the continuation of CAMPS-PP): the gates after ```start_gate``` are \
   propagated and evaluated on ψ (which is not evolved). Only the record points after \
-  ```start_gate``` are returned, with no t = 0 entry.
+  ```start_gate``` are returned, with no t = 0 entry. With ```normalized = true``` each \
+  value is divided by ⟨ψ|ψ⟩ (a non-```Bool``` raises ```ArgumentError```).
 - With ```onebitinds```: the initial state is the computational basis state with 1s at \
   those qubits, and the result starts with the t = 0 value.
 
@@ -642,10 +681,12 @@ obs::pp.PauliSum;
 showprogress = false,
 layer_ends = nothing,
 track = false,
-deadline = nothing)
+deadline = nothing,
+normalized = false)
   return pauliprop_circuit_dynamics(
     ψ_ext, start_gate, gates, phases, thl, Nmax, obs, nothing;
-    showprogress = showprogress, layer_ends = layer_ends, track = track, deadline = deadline)
+    showprogress = showprogress, layer_ends = layer_ends, track = track, deadline = deadline,
+    normalized = normalized)
 end
 
 function pauliprop_circuit_dynamics(
@@ -660,8 +701,10 @@ output;
 showprogress = false,
 layer_ends = nothing,
 track = false,
-deadline = nothing)
+deadline = nothing,
+normalized = false)
 
+  check_normalized(normalized)
   ψ = deepcopy(ψ_ext)
   M = length(gates)
   i = start_gate
@@ -696,7 +739,7 @@ deadline = nothing)
       track && push!(nterms, NP)
       track && push!(avgweights, meanweight(paulisum))
       track && push!(avgcoeffs, meancoeff(paulisum))
-      append_expectation!(evs_pp, output, ψ, paulisum, layer)
+      append_expectation!(evs_pp, output, ψ, paulisum, layer; normalized = normalized)
       layer += 1
       dl_hit = deadline_passed(deadline)
     end

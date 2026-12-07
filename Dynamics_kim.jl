@@ -19,7 +19,9 @@ using .ScriptSetup
 # (observable = :string; obs_paulis, obs_sites; default Z_1 Z_{N÷2+1}) or the parity sum
 # X^⊗N + Y^⊗N + Z^⊗N (observable = :parities). All runs are scheduled at once, one per Julia
 # thread (-t); results don't depend on the thread count unless a run hits its wall time.
-# The runs are not timed. E.g.
+# The runs are not timed. :camps and :campssrcpp record ⟨ψ|O|ψ⟩/⟨ψ|ψ⟩ (their truncating CAMPS
+# part is not renormalised) and write its discarded weight 1 − ‖ψ‖²/‖ψ(0)‖² as DW resource files.
+# E.g.
 #   julia --project=. -t 4 Dynamics_kim.jl N=16 εYs=0,0.05 εZs=0.05,0.05
 #   julia --project=. Dynamics_kim.jl observable=string obs_paulis=Y obs_sites=1,2,3,4 N=4
 
@@ -213,8 +215,11 @@ end
 # Resource files, as in Comptime_prob_tm.jl
 bd_methods = [m for m in methods if m in (:campssrcpp, :campspp, :camps)]
 pp_methods = [m for m in methods if m in (:campssrcpp, :campspp, :pp)]
+# Discarded weight 1 − ‖ψ‖²/‖ψ(0)‖² of the truncating CAMPS part (campssrc), rows as bd
+dw_methods = [m for m in methods if m in (:campssrcpp, :camps)]
 resource_kinds = [("bd", "bond dim.", bd_methods), ("NP", "n. of Paulis", pp_methods),
-  ("PW", "avg. Pauli weight", pp_methods), ("PC", "avg. |Pauli coeff.|", pp_methods)]
+  ("PW", "avg. Pauli weight", pp_methods), ("PC", "avg. |Pauli coeff.|", pp_methods),
+  ("DW", "discarded weight", dw_methods)]
 res_outputs = Dict((k, m) => resources_prefix * "$(k)_$m.txt"
   for (k, _, ms) in resource_kinds for m in ms)
 res_full_outputs = Dict((k, m) => resources_prefix * "$(k)_full_$m.txt"
@@ -298,11 +303,13 @@ function run_method(m, p, i)
   if m == :campssrcpp || m == :campspp
     ψ = computationalcamps(N, neel_ones)
     if m == :campssrcpp
-      evs, tstop, bds, nps, pws, pcs, s_switch = campssrcpp_circuit_dynamics(ψ, campssrcpp_χ,
+      # Values normalised by ⟨ψ|ψ⟩ (the driver's default normalized = true)
+      evs, tstop, bds, nps, pws, pcs, s_switch, dws = campssrcpp_circuit_dynamics(ψ, campssrcpp_χ,
         campssrcpp_camps_thl, campssrcpp_thl, B, gates, phases, obs, nothing;
         criterion = campssrcpp_crit, strategy = campssrcpp_strat, layer_ends = layer_ends,
         hardcap = campssrcpp_hardcap, track = true, deadline = deadline)
       switch = (s_switch, tstop)
+      res["DW"] = dws
     else
       evs, tstop, bds, nps, pws, pcs, s_switch, k_switch = campspp_circuit_dynamics(ψ,
         campspp_χ, campspp_thl, B, gates, phases, obs, nothing;
@@ -320,10 +327,12 @@ function run_method(m, p, i)
     reached = length(nps) > 1 && last(nps) >= B
   elseif m == :camps
     ψ = computationalcamps(N, neel_ones)
-    _, _, evs, bds = campssrc_circuit_dynamics(ψ, gates, phases, camps_thl, obs, nothing;
+    # Values normalised by ⟨ψ|ψ⟩ (the driver's default normalized = true)
+    _, _, evs, bds, dws = campssrc_circuit_dynamics(ψ, gates, phases, camps_thl, obs, nothing;
       criterion = camps_crit, strategy = camps_strat, layer_ends = layer_ends, track = true,
       χmax = B, deadline = deadline)
     res["bd"] = bds
+    res["DW"] = dws
     reached = last(bds) >= B
   elseif m == :mps
     ψ, evs = mps_circuit_dynamics(neel_mps(), gates, phases, mps_thl, obs, nothing;
