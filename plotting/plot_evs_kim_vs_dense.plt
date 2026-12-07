@@ -9,7 +9,7 @@
 #
 # Input: evs_kim_<method>_<thl>.txt as written by Dynamics_kim.jl, and a dense file in
 # the same format (one block per pair, "# ε_Y = …, ε_Z = …" headers), e.g. the
-# output/Dynamics_kim_dense_parities/evs_kim_dense_exact_pi<d>.txt grids.
+# output/Dynamics_kim_dense_parities/evs_kim_dense_exact_pi<d>_N<N>.txt grids.
 # obs     "parities" (default) or "string": which default output folder to read
 # dir     directory holding the method file (default: the newest fetched run's copy;
 #         run=<id> picks another, see run.plt)
@@ -19,7 +19,7 @@
 # thl     exponent suffix of the file name (default, per run: that of the newest
 #         evs_kim_<method>_<thl>.txt in its dir, e.g. "5" for a pp_thl=1e-5 run)
 # dense   dense reference file (default output/Dynamics_kim_dense_parities/
-#         evs_kim_dense_exact_pi32.txt)
+#         evs_kim_dense_exact_pi32_N<N>.txt, N that of the runs); all runs must have its N
 # Output: output/plots/<run id>/ (<id1>+<id2>+… for several runs). Stops if a run's pairs
 # differ from the dense file's.
 #   gnuplot plotting/plot_evs_kim_vs_dense.plt
@@ -29,7 +29,6 @@
 if (!exists("obs")) { obs = "parities" }
 datadir = (obs eq "parities") ? "output/Dynamics_kim_parities" : "output/Dynamics_kim"
 load "plotting/run.plt"
-if (!exists("dense")) { dense = "output/Dynamics_kim_dense_parities/evs_kim_dense_exact_pi32.txt" }
 
 if (exists("runs")) {
   dirs = ""
@@ -79,6 +78,9 @@ file_of(k) = (_e = word(entries, k), _e[strstrt(_e, ":") + 1:])
 thls = thl_of(1)
 do for [k=2:nr] { thls = thls.",".thl_of(k) }
 
+# Default dense file: the π/32 grid at the runs' N (that of the first run's file)
+if (!exists("dense")) { dense = sprintf("output/Dynamics_kim_dense_parities/evs_kim_dense_exact_pi32_N%s.txt", nqubits(file_of(1))) }
+
 do for [k=0:nr] {
   _f = (k == 0) ? dense : file_of(k)
   if (system(sprintf("test -r '%s' && echo 1", _f)) ne "1") {
@@ -87,9 +89,15 @@ do for [k=0:nr] {
   }
 }
 
-# Pair headers of a file, as "<ε_Y> <ε_Z>" lines; each run's must agree with dense to 1e-12
+# Pair headers of a file, as "<ε_Y> <ε_Z>" lines; each run's must agree with dense to 1e-12,
+# and its N with dense's
 pairsof(f) = sprintf("grep -a '^# ε_Y =' '%s' | sed 's/^# ε_Y = \\([^,]*\\), ε_Z = \\(.*\\)$/\\1 \\2/'", f)
+Ndense = nqubits(dense)
 do for [k=1:nr] {
+  if (nqubits(file_of(k)) ne Ndense) {
+    print sprintf("plot_evs_kim_vs_dense.plt: %s has N = %s, %s has N = %s", file_of(k), nqubits(file_of(k)), dense, Ndense)
+    exit status 1
+  }
   check = system(sprintf("{ %s; echo; %s; } | awk '!NF {f = 1; next} !f {y[++n] = $1; z[n] = $2; next} {m++; if ((y[m] - $1)^2 + (z[m] - $2)^2 > 1e-24) bad = 1} END {print n + 0, (bad || m != n) + 0}'", pairsof(file_of(k)), pairsof(dense)))
   nb = word(check, 1) + 0
   if (nb == 0 || word(check, 2) eq "1") {

@@ -20,7 +20,7 @@
 # methods  method tags, space-separated (default: every method with an evs_kim_<method>_<thl>.txt
 #          in dir, at most 5)
 # dense    dense reference file (default output/Dynamics_kim_dense_parities/
-#          evs_kim_dense_exact_pi32.txt)
+#          evs_kim_dense_exact_pi32_N<N>.txt, N that of the run); must have the run's N
 # xmax     last layer shown (default 16; xmax=0 shows the run's t_max)
 # res      resolution factor (default 2): the 1500×1300 layout drawn at res times the pixels,
 #          fonts, lines and points scaled with it
@@ -32,7 +32,6 @@
 if (!exists("obs")) { obs = "parities" }
 datadir = (obs eq "parities") ? "output/Dynamics_kim_parities" : "output/Dynamics_kim"
 load "plotting/run.plt"
-if (!exists("dense")) { dense = "output/Dynamics_kim_dense_parities/evs_kim_dense_exact_pi32.txt" }
 if (!exists("dir")) { dir = rundir }
 plotdir = plot_dir(dir)
 
@@ -72,14 +71,23 @@ do for [k=1:nr] {
 mtags = mth[1]
 do for [k=2:nr] { mtags = mtags.",".mth[k] }
 
+# Default dense file: the π/32 grid at the run's N (that of the first method's file)
+if (!exists("dense")) { dense = sprintf("output/Dynamics_kim_dense_parities/evs_kim_dense_exact_pi32_N%s.txt", nqubits(mfile[1])) }
+
 if (system(sprintf("test -r '%s' && echo 1", dense)) ne "1") {
   print sprintf("plot_evs_kim_methods_vs_dense.plt: no file %s", dense)
   exit status 1
 }
 
-# Pair headers of a file, as "<ε_Y> <ε_Z>" lines; each method's must agree with dense to 1e-12
+# Pair headers of a file, as "<ε_Y> <ε_Z>" lines; each method's must agree with dense to 1e-12,
+# and its N with dense's
 pairsof(f) = sprintf("grep -a '^# ε_Y =' '%s' | sed 's/^# ε_Y = \\([^,]*\\), ε_Z = \\(.*\\)$/\\1 \\2/'", f)
+Ndense = nqubits(dense)
 do for [k=1:nr] {
+  if (nqubits(mfile[k]) ne Ndense) {
+    print sprintf("plot_evs_kim_methods_vs_dense.plt: %s has N = %s, %s has N = %s", mfile[k], nqubits(mfile[k]), dense, Ndense)
+    exit status 1
+  }
   check = system(sprintf("{ %s; echo; %s; } | awk '!NF {f = 1; next} !f {y[++n] = $1; z[n] = $2; next} {m++; if ((y[m] - $1)^2 + (z[m] - $2)^2 > 1e-24) bad = 1} END {print n + 0, (bad || m != n) + 0}'", pairsof(mfile[k]), pairsof(dense)))
   nb = word(check, 1) + 0
   if (nb == 0 || word(check, 2) eq "1") {
