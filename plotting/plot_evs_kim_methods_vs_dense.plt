@@ -22,6 +22,9 @@
 # dense    dense reference file (default output/Dynamics_kim_dense_parities/
 #          evs_kim_dense_exact_pi32_N<N>.txt, N that of the run); must have the run's N
 # xmax     last layer shown (default 16; xmax=0 shows the run's t_max)
+# ymin, ymax  y range of the overlay (default [-0.25:1.1], which suits N = 16; give one or
+#          both, a missing end keeps its default; tics then autoscale), e.g. ymin=-1.05;
+#          ymax=-0.3 for N = 18
 # res      resolution factor (default 2): the 1500×1300 layout drawn at res times the pixels,
 #          fonts, lines and points scaled with it
 # Per method, the newest evs_kim_<method>_<thl>.txt (not *_full) of dir is read.
@@ -157,8 +160,8 @@ legend_open = "set lmargin at screen 0.05; set rmargin at screen 0.99; set tmarg
 # 1. Overlay
 set output plotdir."/EVs_kim_".mtags."_vs_dense.png"
 eval panel_open
-set yrange [-0.25:1.1]
-set ytics -0.25, 0.25, 1
+set yrange [(exists("ymin") ? ymin : -0.25):(exists("ymax") ? ymax : 1.1)]
+if (exists("ymin") || exists("ymax")) { set ytics autofreq } else { set ytics -0.25, 0.25, 1 }
 eval "set multiplot ".mp_opts." title sprintf(\"%s-qubit kicked Ising, %s vs layer: all methods (points) and dense (line); rows ε_Y, columns ε_Z\", N, olabel) font \",14\""
 do for [i=1:nb] {
   set title lab(i)

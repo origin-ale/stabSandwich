@@ -20,6 +20,9 @@
 #         evs_kim_<method>_<thl>.txt in its dir, e.g. "5" for a pp_thl=1e-5 run)
 # dense   dense reference file (default output/Dynamics_kim_dense_parities/
 #         evs_kim_dense_exact_pi32_N<N>.txt, N that of the runs); all runs must have its N
+# ymin, ymax  y range of the overlay (default [-0.25:1.1], which suits N = 16; give one or
+#         both, a missing end keeps its default; tics then autoscale), e.g. ymin=-1.05;
+#         ymax=-0.3 for N = 18
 # Output: output/plots/<run id>/ (<id1>+<id2>+… for several runs). Stops if a run's pairs
 # differ from the dense file's.
 #   gnuplot plotting/plot_evs_kim_vs_dense.plt
@@ -183,8 +186,8 @@ keyfor(i, k) = (nr > 1 && i == 1) ? tlab(k) : ""
 
 # 1. Overlay
 set output plotdir."/EVs_kim_".method."_".thls."_vs_dense.png"
-set yrange [-0.25:1.1]
-set ytics -0.25, 0.25, 1
+set yrange [(exists("ymin") ? ymin : -0.25):(exists("ymax") ? ymax : 1.1)]
+if (exists("ymin") || exists("ymax")) { set ytics autofreq } else { set ytics -0.25, 0.25, 1 }
 set key bottom left
 eval "set multiplot ".mp_opts." title sprintf(\"%s-qubit kicked Ising, %s vs layer: %s (%s, points) and dense (line); rows ε_Y, columns ε_Z\", N, olabel, method, thl_title) font \",14\""
 do for [i=1:nb] {
@@ -197,8 +200,9 @@ unset multiplot
 
 # 2. Error
 set output plotdir."/EVs_kim_".method."_".thls."_vs_dense_err.png"
-set logscale y
+# (range before the log scale: the overlay's may be all negative, e.g. ymax=-0.3)
 set yrange [1e-16:1]
+set logscale y
 set format y "10^{%L}"
 set ytics 1e-16, 1e4, 1
 set key top right
