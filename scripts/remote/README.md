@@ -40,7 +40,7 @@ Each run gets `output/runs/<YYYYMMDD-HHMMSS>-<script>/` on the target, and
 the same directory locally after a fetch:
 
 - `record.txt`: commit, branch, host, cores, threads, BLAS threads, Julia version, command,
-  start and end time, exit code, and status (`done`, `failed` or `killed`).
+  heap size hint, start and end time, exit code, and status (`done`, `failed` or `killed`).
 - `log.txt`: Julia's stdout and stderr.
 - `files.txt`: the files under `output/` that the run created or modified.
 - `files/`: the run's own copy of those files. Scripts write to fixed names, so
@@ -66,6 +66,13 @@ file and exits non-zero. Use `-f` to replace it.
   `blas_threads=K`; a K above 1 counts toward the 20, so `run.sh` refuses `-t`
   plus K above 20. Only `TransferredMag_varparams.jl` runs samples in parallel and
   gains from a larger `-t`; the other scripts run fastest at `-t 1` (plan item 10).
+- **Julia's heap stays under the memory cap.** Your `.bashrc` on `carlos` caps each
+  process's virtual memory at 250 GiB (`ulimit -v`), which Julia's garbage collector
+  doesn't see: it sizes its heap from the machine's RAM, so garbage can pile up until an
+  allocation fails with `OutOfMemoryError` (run `20261208-082251-Dynamics_kim`).
+  `run.sh` therefore starts Julia with `--heap-size-hint=150G`, so it collects hard
+  near 150 GiB and keeps room for one large allocation. `--heap-size-hint SIZE`
+  picks another size (e.g. `100G`), and `--heap-size-hint none` drops the flag.
 - **Nothing unverified enters `output/`.** `fetch.sh` refuses unfinished runs,
   and installs nothing if the transfer is truncated or any checksum fails.
   Re-running it is safe.

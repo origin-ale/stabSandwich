@@ -2,7 +2,7 @@
 # Launch a Julia script on the remote machine, detached, one run at a time.
 # Run this ON THE TARGET, from anywhere inside the repo clone.
 #
-#   scripts/remote/run.sh [-t THREADS] [--no-pull] SCRIPT [ARGS...]
+#   scripts/remote/run.sh [-t THREADS] [--heap-size-hint SIZE] [--no-pull] SCRIPT [ARGS...]
 #   scripts/remote/run.sh --status     # current run (if any) and its log tail
 #   scripts/remote/run.sh --list       # all runs with their status
 #
@@ -10,7 +10,7 @@
 #   1. takes the lock output/runs/.lock (refuses if another run is alive),
 #   2. refuses if tracked files have local changes (the commit must describe the code),
 #   3. git pull --ff-only (skip with --no-pull),
-#   4. starts `julia --project=. -t THREADS SCRIPT ARGS...` under nohup,
+#   4. starts `julia --project=. -t THREADS --heap-size-hint=SIZE SCRIPT ARGS...` under nohup,
 #   5. when Julia exits: lists every file under output/ that the run created or
 #      modified (files.txt), copies them into the run directory, finalizes the
 #      run record, writes SHA256SUMS, and releases the lock.
@@ -35,6 +35,14 @@
 # more than -t 1 (more Julia threads only slow them down); give
 # TransferredMag_varparams.jl, which runs one sample per Julia thread, a larger -t.
 # The julia binary is $JULIA if set, else `julia` on PATH.
+#
+# SIZE defaults to 150G (`none` drops the flag). The target caps each process's
+# virtual memory at 250 GiB (`ulimit -v` in the user's .bashrc, 2026-12-10), which
+# Julia's GC does not see: it sizes its heap from the machine's RAM, so garbage can
+# pile up until an allocation fails with OutOfMemoryError (run
+# 20261208-082251-Dynamics_kim). The hint makes the GC collect hard near SIZE, and
+# leaves room under the cap for one large allocation (a Pauli-sum merge can take
+# ~36 GiB at once).
 #
 # Stop a run with `kill <worker pid>` (shown by --status); Julia gets SIGTERM,
 # then SIGKILL if it is still running 10 s later. The run is recorded as killed
@@ -62,6 +70,7 @@ field() { sed -n "s/^$2: //p" "$1" | tail -1; }   # field FILE KEY
 
 max_threads=20       # usage limit on the target (user, 2026-11-16)
 default_threads=1    # the serial scripts are fastest at -t 1 (plan item 10, 2026-11-20)
+default_heap_hint=150G   # under the 250 GiB `ulimit -v` on the target; see the header
 
 total_threads() {    # "8" -> 8, "8,1" -> 9; fails on anything else ("auto", "")
   [[ $1 =~ ^[0-9]+(,[0-9]+)?$ ]] || return 1
@@ -82,8 +91,13 @@ lock_owner() {   # prints "pid run-id" of a live lock holder, or nothing
 # Re-invoked by the launcher under nohup; owns the lock until it exits.
 if [ "${1:-}" = "__worker" ]; then
   rundir=$2; threads=$3; shift 3
+  # From the environment, not an argument: a launcher that pulls a newer run.sh
+  # starts this worker with the older launcher's arguments
+  heap=${RUN_HEAP_SIZE_HINT:-$default_heap_hint}
   cd "$repo" || exit 1
   record="$rundir/record.txt"
+  jflags=(--project=. -t "$threads")
+  [ "$heap" = none ] || jflags+=("--heap-size-hint=$heap")
   jpid=""; status=""; reaper=""
   grace=10   # seconds Julia gets to exit on SIGTERM before it gets SIGKILL
 
@@ -105,11 +119,12 @@ if [ "${1:-}" = "__worker" ]; then
   trap 'rm -rf "$lock"' EXIT
   echo $$ >"$lock/pid"
   echo "worker pid: $$" >>"$record"
+  echo "heap size hint: $heap" >>"$record"
 
   touch "$rundir/.start"
   sleep 1   # keep files written in the same second as the marker unambiguous
 
-  "${JULIA:-julia}" --project=. -t "$threads" "$@" >"$rundir/log.txt" 2>&1 </dev/null &
+  "${JULIA:-julia}" "${jflags[@]}" "$@" >"$rundir/log.txt" 2>&1 </dev/null &
   jpid=$!
   echo "julia pid: $jpid" >>"$record"
   wait "$jpid"; code=$?
@@ -170,10 +185,11 @@ if [ "${1:-}" = "--status" ]; then
 fi
 
 # ----------------------------------------------------------------- launch ---
-threads=${JULIA_NUM_THREADS:-$default_threads}; pull=1
+threads=${JULIA_NUM_THREADS:-$default_threads}; pull=1; heap=$default_heap_hint
 while [ $# -gt 0 ]; do
   case "$1" in
     -t) [ $# -ge 2 ] || die "-t needs a value"; threads=$2; shift 2 ;;
+    --heap-size-hint) [ $# -ge 2 ] || die "--heap-size-hint needs a value"; heap=$2; shift 2 ;;
     --no-pull) pull=0; shift ;;
     -h|--help) usage; exit 0 ;;
     --) shift; break ;;
@@ -181,7 +197,9 @@ while [ $# -gt 0 ]; do
     *) break ;;
   esac
 done
-[ $# -ge 1 ] || die "usage: run.sh [-t THREADS] [--no-pull] SCRIPT [ARGS...]"
+[ $# -ge 1 ] || die "usage: run.sh [-t THREADS] [--heap-size-hint SIZE] [--no-pull] SCRIPT [ARGS...]"
+[[ $heap =~ ^[1-9][0-9]*[KMGT]?$ ]] || [ "$heap" = none ] \
+  || die "--heap-size-hint must be a size such as 150G (units K, M, G, T) or none, not '$heap'"
 script=$1; shift
 
 nthreads=$(total_threads "$threads") \
@@ -226,7 +244,7 @@ echo "$id" >"$lock/run"
 
 {
   echo "run: $id"
-  echo "command: julia --project=. -t $threads $script${*:+ $*}"
+  echo "command: julia --project=. -t $threads$([ "$heap" = none ] || echo " --heap-size-hint=$heap") $script${*:+ $*}"
   echo "commit: $(git rev-parse HEAD)"
   echo "branch: $(git rev-parse --abbrev-ref HEAD)"
   echo "pulled: $([ "$pull" -eq 1 ] && echo yes || echo no)"
@@ -239,7 +257,7 @@ echo "$id" >"$lock/run"
   echo "log: output/runs/$id/log.txt"
 } >"$rundir/record.txt"
 
-nohup "$self" __worker "$rundir" "$threads" "$script" "$@" </dev/null >/dev/null 2>&1 &
+RUN_HEAP_SIZE_HINT=$heap nohup "$self" __worker "$rundir" "$threads" "$script" "$@" </dev/null >/dev/null 2>&1 &
 wpid=$!
 # Wait for the worker to take the lock over, so it is never held by a dead pid.
 for _ in $(seq 50); do
