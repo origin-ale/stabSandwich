@@ -35,8 +35,9 @@ params = @parameters begin
   ϕ = π/4
   θ = π/4
 
-  # Doping counts (exactly n doped triples per sample, as Comptime_prob_tm.jl)
-  magic_counts = [20]
+  # Doping counts, one block each (exactly n doped triples per sample, as
+  # Comptime_prob_tm.jl; at N = 46, n = 10, 20, 40 are about the old p = 0.01, 0.02, 0.04)
+  magic_counts = [10, 20, 40]
   samples = 5
   # Sample i draws its initial state from seed rng_seed + i and its mask from
   # hash((rng_seed + i, n)): the same samples as Comptime_prob_tm.jl with the same rng_seed
