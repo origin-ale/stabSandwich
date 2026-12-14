@@ -209,14 +209,18 @@ check_normalized(normalized) = normalized isa Bool ||
 #   The composed drivers pass it to both parts, and don't start PP if the deadline had
 #   passed at the CAMPS part's last record point after t = 0 (the CAMPS drivers report that
 #   through the internal keyword `deadline_hit`, a `Ref{Bool}`).
+# - `max_weight` (default `Inf`: no limit), in the drivers with a PP part, is PP's weight
+#   truncation: `pp.propagate` also drops every Pauli string with more than `max_weight`
+#   non-identity sites, on top of the coefficient threshold `thl`.
 
-"""```campspp_circuit_dynamics(ψ, χ, thl, Nmax, gates, phases, obs[, output]; showprogress = false, k = 0, layer_ends = nothing, track = false, deadline = nothing)```
+"""```campspp_circuit_dynamics(ψ, χ, thl, Nmax, gates, phases, obs[, output]; showprogress = false, k = 0, layer_ends = nothing, track = false, deadline = nothing, max_weight = Inf)```
 
 CAMPS-PP ("sandwich") evolution of a copy of the CAMPS ψ: ```camps_circuit_dynamics``` \
 until the bond dimension reaches ```χ```, then ```pauliprop_circuit_dynamics``` for the \
 remaining gates, evaluating the propagated observable on the CAMPS state at the switch. \
-PP drops terms with |c| < ```thl``` and stops after the first record point at which the \
-propagated sum has ≥ ```Nmax``` terms. ```k``` is the number of magic qubits ψ already \
+PP drops terms with |c| < ```thl``` or weight > ```max_weight``` and stops after the \
+first record point at which the propagated sum has ≥ ```Nmax``` terms. ```k``` is the \
+number of magic qubits ψ already \
 has. Recording, ```gates```/```phases```, ```output``` and ```deadline``` as described at \
 the top of this section (in TimeEvolution.jl); the CAMPS and PP parts write to the same \
 file. PP is not started if the deadline had passed at the CAMPS part's last record point \
@@ -243,7 +247,8 @@ showprogress = false,
 k = 0,
 layer_ends = nothing,
 track = false,
-deadline = nothing)
+deadline = nothing,
+max_weight::Real = Inf)
   ψ = deepcopy(ψ_ext)
 
   # `s_switch` is the last gate applied in CAMPS (PP starts at `s_switch + 1`; it equals
@@ -256,7 +261,8 @@ deadline = nothing)
   ψ_evo, k_switch, s_switch, evs_camps = camps_out
 
   pp_out = pp_part(ψ_evo, s_switch, hit[], gates, phases, thl, Nmax, obs, output;
-    showprogress = showprogress, layer_ends = layer_ends, track = track, deadline = deadline)
+    showprogress = showprogress, layer_ends = layer_ends, track = track, deadline = deadline,
+    max_weight = max_weight)
   s, evs_pp = pp_out
 
   evs_tot = []
@@ -280,11 +286,12 @@ showprogress = false,
 k = 0,
 layer_ends = nothing,
 track = false,
-deadline = nothing)
+deadline = nothing,
+max_weight::Real = Inf)
   return campspp_circuit_dynamics(
     ψ_ext, χ, thl, Nmax, gates, phases, obs, nothing;
     showprogress = showprogress, k = k, layer_ends = layer_ends, track = track,
-    deadline = deadline)
+    deadline = deadline, max_weight = max_weight)
 end
 
 # PP part of the composed drivers, from the CAMPS state `ψ_switch` after `s_switch` gates.
@@ -292,7 +299,7 @@ end
 # PP is not started: no value, no stop line, s = s_switch, and with `track` the PP lists hold
 # only the hand-over entry. Returns what `pauliprop_circuit_dynamics` returns.
 function pp_part(ψ_switch, s_switch, dl_hit, gates, phases, thl, Nmax, obs, output;
-    showprogress, layer_ends, track, deadline, normalized = false)
+    showprogress, layer_ends, track, deadline, normalized = false, max_weight = Inf)
   if dl_hit
     track && return s_switch, [], Int[length(obs)], Float64[meanweight(obs)],
       Float64[meancoeff(obs)]
@@ -301,10 +308,10 @@ function pp_part(ψ_switch, s_switch, dl_hit, gates, phases, thl, Nmax, obs, out
   return pauliprop_circuit_dynamics(
     ψ_switch, s_switch, gates, phases, thl, Nmax, obs, output;
     showprogress = showprogress, layer_ends = layer_ends, track = track, deadline = deadline,
-    normalized = normalized)
+    normalized = normalized, max_weight = max_weight)
 end
 
-"""```campssrcpp_circuit_dynamics(ψ, χ, camps_thl, thl, Nmax, gates, phases, obs[, output]; criterion = :entangle, strategy = :brickwork, showprogress = false, layer_ends = nothing, track = false, hardcap = false, normalized = true, deadline = nothing)```
+"""```campssrcpp_circuit_dynamics(ψ, χ, camps_thl, thl, Nmax, gates, phases, obs[, output]; criterion = :entangle, strategy = :brickwork, showprogress = false, layer_ends = nothing, track = false, hardcap = false, normalized = true, deadline = nothing, max_weight = Inf)```
 
 CAMPS-PP whose CAMPS part is ```campssrc_circuit_dynamics``` (SVD apply of non-Clifford \
 gates with threshold ```camps_thl```, layer-end search disentangler with ```criterion``` \
@@ -313,7 +320,7 @@ and ```strategy```) instead of the analytical ```camps_circuit_dynamics``` \
 with campssrc and ```χmax = χ```, so the switch is at the first record point after t = 0 \
 at which the bond dimension, measured after the layer-end disentangler, is ≥ ```χ``` (an \
 integer ≥ 1); then ```pauliprop_circuit_dynamics``` (threshold ```thl```, budget \
-```Nmax```) continues from the campssrc state at gate ```s_switch + 1```. \
+```Nmax```, weight cap ```max_weight```) continues from the campssrc state at gate ```s_switch + 1```. \
 With ```hardcap = true``` (passed to campssrc) it can also switch after a gate inside a \
 layer at which the bond dimension is still ≥ ```χ``` after the hard-cap disentangler; PP's \
 first record point is then the end of that layer. Recording, ```output``` (both parts \
@@ -348,7 +355,8 @@ layer_ends = nothing,
 track = false,
 hardcap = false,
 normalized = true,
-deadline = nothing)
+deadline = nothing,
+max_weight::Real = Inf)
   check_normalized(normalized)
   hit = Ref(false)
   camps_out = campssrc_circuit_dynamics(
@@ -360,7 +368,7 @@ deadline = nothing)
 
   pp_out = pp_part(ψ_switch, s_switch, hit[], gates, phases, thl, Nmax, obs, output;
     showprogress = showprogress, layer_ends = layer_ends, track = track, deadline = deadline,
-    normalized = normalized)
+    normalized = normalized, max_weight = max_weight)
   s, evs_pp = pp_out
 
   evs_tot = []
@@ -388,12 +396,13 @@ layer_ends = nothing,
 track = false,
 hardcap = false,
 normalized = true,
-deadline = nothing)
+deadline = nothing,
+max_weight::Real = Inf)
   return campssrcpp_circuit_dynamics(
     ψ_ext, χ, camps_thl, thl, Nmax, gates, phases, obs, nothing;
     criterion = criterion, strategy = strategy, showprogress = showprogress,
     layer_ends = layer_ends, track = track, hardcap = hardcap, normalized = normalized,
-    deadline = deadline)
+    deadline = deadline, max_weight = max_weight)
 end
 
 """```camps_circuit_dynamics(ψ, gates, phases, χ, obs[, output]; showprogress = false, k = 0, layer_ends = nothing, track = false, deadline = nothing)```
@@ -648,13 +657,14 @@ deadline_hit = nothing)
   return ψ, i, evs_camps
 end
 
-"""```pauliprop_circuit_dynamics(ψ, start_gate, gates, phases, thl, Nmax, obs[, output]; showprogress = false, layer_ends = nothing, track = false, deadline = nothing, normalized = false)```
-```pauliprop_circuit_dynamics(onebitinds, gates, phases, thl, Nmax, obs[, output]; showprogress = false, layer_ends = nothing, track = false, deadline = nothing)```
+"""```pauliprop_circuit_dynamics(ψ, start_gate, gates, phases, thl, Nmax, obs[, output]; showprogress = false, layer_ends = nothing, track = false, deadline = nothing, normalized = false, max_weight = Inf)```
+```pauliprop_circuit_dynamics(onebitinds, gates, phases, thl, Nmax, obs[, output]; showprogress = false, layer_ends = nothing, track = false, deadline = nothing, max_weight = Inf)```
 
 Pauli propagation (Heisenberg picture) of ```obs``` through the circuit, recording ⟨obs⟩ \
 as described at the top of this section (in TimeEvolution.jl). At each record point the \
 observable is propagated from scratch back through all PP gates so far (```pp.propagate``` \
-with ```min_abs_coeff = thl```), checked with ```check_pp_norm```, and evaluated on the \
+with ```min_abs_coeff = thl``` and ```max_weight```, which drops every string with more \
+than ```max_weight``` non-identity sites; default ```Inf```, no weight truncation), checked with ```check_pp_norm```, and evaluated on the \
 initial state. Stops at the end of the circuit or after the first record point at which \
 the propagated sum has ≥ ```Nmax``` terms or ```deadline``` has passed (the value there is \
 still recorded).
@@ -682,11 +692,12 @@ showprogress = false,
 layer_ends = nothing,
 track = false,
 deadline = nothing,
-normalized = false)
+normalized = false,
+max_weight::Real = Inf)
   return pauliprop_circuit_dynamics(
     ψ_ext, start_gate, gates, phases, thl, Nmax, obs, nothing;
     showprogress = showprogress, layer_ends = layer_ends, track = track, deadline = deadline,
-    normalized = normalized)
+    normalized = normalized, max_weight = max_weight)
 end
 
 function pauliprop_circuit_dynamics(
@@ -702,7 +713,8 @@ showprogress = false,
 layer_ends = nothing,
 track = false,
 deadline = nothing,
-normalized = false)
+normalized = false,
+max_weight::Real = Inf)
 
   check_normalized(normalized)
   ψ = deepcopy(ψ_ext)
@@ -733,7 +745,8 @@ normalized = false)
     push!(angles_pp, angle)
 
     if isnothing(layer_ends) || i == layer_ends[layer]
-      paulisum = pp.propagate(gates_pp, obs, angles_pp; min_abs_coeff = thl)
+      paulisum = pp.propagate(gates_pp, obs, angles_pp; min_abs_coeff = thl,
+        max_weight = max_weight)
       check_pp_norm(norm_obs, paulisum)
       NP = length(paulisum)
       track && push!(nterms, NP)
@@ -769,10 +782,12 @@ obs::pp.PauliSum;
 showprogress = false,
 layer_ends = nothing,
 track = false,
-deadline = nothing)
+deadline = nothing,
+max_weight::Real = Inf)
   return pauliprop_circuit_dynamics(
     onebitinds, gates, phases, thl, Nmax, obs, nothing;
-    showprogress = showprogress, layer_ends = layer_ends, track = track, deadline = deadline)
+    showprogress = showprogress, layer_ends = layer_ends, track = track, deadline = deadline,
+    max_weight = max_weight)
 end
 
 function pauliprop_circuit_dynamics(
@@ -786,7 +801,8 @@ output::Union{AbstractString, Nothing};
 showprogress = false,
 layer_ends = nothing,
 track = false,
-deadline = nothing)
+deadline = nothing,
+max_weight::Real = Inf)
 
   M = length(gates)
   i = 0
@@ -817,7 +833,8 @@ deadline = nothing)
     push!(angles_pp, angle)
 
     if isnothing(layer_ends) || i == layer_ends[layer]
-      paulisum = pp.propagate(gates_pp, obs, angles_pp; min_abs_coeff = thl)
+      paulisum = pp.propagate(gates_pp, obs, angles_pp; min_abs_coeff = thl,
+        max_weight = max_weight)
       check_pp_norm(norm_obs, paulisum)
       NP = length(paulisum)
       track && push!(nterms, NP)
