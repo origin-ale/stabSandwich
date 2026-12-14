@@ -12,14 +12,15 @@ using .ScriptSetup
 
 # PP weight truncation in doped Floquet XXZ circuits (transferred magnetization, domain-wall
 # initial states; circuits, draws and observable as in Comptime_prob_tm.jl). For each doping
-# count n, sample i and method, one run without a weight cap (the baseline) and one per cap
-# w in max_weights, whose PP part also drops every Pauli string with more than w
-# non-identity sites. Runs go one after another (after an untimed warm-up per method) and are
+# count n, sample i and method, one run per cap w in max_weights, whose PP part drops every
+# Pauli string with more than w non-identity sites (w = N: no cap; not run unless given). Runs
+# go one after another, the highest cap first (after an untimed warm-up per method), and are
 # timed. The error of a run is err(l) = ⟨O⟩(l) − ⟨O⟩_ref(l) on the layers both recorded, with
-# ⟨O⟩_ref the same method's uncapped run (reference = :nocap) or an exact dense statevector
-# on the same gates (reference = :dense, N ≤ 24).
+# ⟨O⟩_ref either the same method's run at the highest cap in max_weights (reference =
+# :maxweight, a convergence check: an estimate of the error only, NaN for that run itself) or
+# an exact dense statevector on the same gates (reference = :dense, N ≤ 24).
 # E.g.
-#   julia --project=. Weight_xxz.jl magic_counts=10,20 samples=5 max_weights=4,6,8
+#   julia --project=. Weight_xxz.jl magic_counts=10,20 samples=5 max_weights=4,6,8,46
 #   julia --project=. Weight_xxz.jl N=16 reference=dense methods=campspp,pp campspp_χ=16
 
 # == Parameters ===============================================================
@@ -43,11 +44,11 @@ params = @parameters begin
   # hash((rng_seed + i, n)): the same samples as Comptime_prob_tm.jl with the same rng_seed
   rng_seed = 100
 
-  # PP weight caps, each < N; the uncapped run is always done as well
+  # PP weight caps, each in 0:N (N = no cap, run only if given here)
   max_weights = [4, 6, 8]
-  # Reference of the error: :nocap (the same method without a weight cap) or :dense (exact
-  # statevector, N ≤ 24)
-  reference = :nocap
+  # Reference of the error: :maxweight (the same method at the highest cap in max_weights; a
+  # convergence estimate) or :dense (exact statevector, N ≤ 24)
+  reference = :maxweight
 
   # Wall time per run (s); Inf = no limit. Checked at layer ends only
   run_walltime = Inf
@@ -83,9 +84,11 @@ end
 isempty(methods) && error("No methods selected to run")
 allunique(methods) || error("Repeated method(s) in $methods")
 isempty(max_weights) && error("No max_weights given")
-all(w -> w isa Integer && 0 <= w < N, max_weights) ||
-  error("max_weights must be integers in 0:$(N-1) (the uncapped run is always done), got $max_weights")
+all(w -> w isa Integer && 0 <= w <= N, max_weights) ||
+  error("max_weights must be integers in 0:$N ($N = no cap), got $max_weights")
 allunique(max_weights) || error("Repeated weight cap(s) in $max_weights")
+reference == :maxweight && length(max_weights) < 2 &&
+  error("reference = :maxweight compares with the highest cap: needs ≥ 2 max_weights, got $max_weights")
 isempty(magic_counts) && error("No doping counts given")
 let ntriples = length(last(xxz_circuit(ϕ, θ, 1, N))) ÷ 3 * t
   all(n -> n isa Integer && 0 <= n <= ntriples, magic_counts) ||
@@ -93,19 +96,20 @@ let ntriples = length(last(xxz_circuit(ϕ, θ, 1, N))) ÷ 3 * t
 end
 samples >= 1 || error("Need at least 1 sample, got $samples")
 t >= 1 || error("t must be ≥ 1, got $t")
-reference in (:nocap, :dense) || error("reference must be :nocap or :dense, got :$reference")
+reference in (:maxweight, :dense) ||
+  error("reference must be :maxweight or :dense, got :$reference")
 reference == :dense && N > 24 &&
-  error("reference = :dense needs 2^N amplitudes: N ≤ 24, got N = $N (use reference = nocap)")
+  error("reference = :dense needs 2^N amplitudes: N ≤ 24, got N = $N (use reference = maxweight)")
 magic_mode in (:xy, :z) || error("Unrecognised magic_mode: $magic_mode")
 magic_phase, magic_doping = magic_mode == :xy ? (3π/16, xy_magic) : (π/3, z_magic)
 
 setup_threads(blas_threads)
 param_info = param_header(params; exclude = (:outdir,))
 
-# Caps in run order: the uncapped baseline first. Passed to PP as Float64, so that capped and
-# uncapped runs use the same compiled code
-caps = [Inf; Float64.(max_weights)]
-caplabel(w) = string(isinf(w) ? N : Int(w))   # uncapped written as N (equivalent)
+# Caps in run order: the highest first (the :maxweight reference). Passed to PP as Float64,
+# as in the warm-up, so that every run uses the same compiled code
+caps = sort(Float64.(max_weights); rev = true)
+caplabel(w) = string(Int(w))
 
 # == Circuits and draws (as Comptime_prob_tm.jl) ==============================
 
@@ -226,17 +230,18 @@ end
 # == Output files =============================================================
 
 mkpath(outdir)
-ref_name = reference == :dense ? "exact dense" : "same method, no weight cap"
+ref_name = reference == :dense ? "exact dense" :
+  "same method at max_weight = $(Int(first(caps))) (convergence estimate; NaN for that run)"
 runs_outputs = Dict(m => joinpath(outdir, "runs_weight_xxz_$m.txt") for m in methods)
 sum_outputs = Dict(m => joinpath(outdir, "weight_xxz_$m.txt") for m in methods)
 evs_outputs = Dict(m => joinpath(outdir, "evs_weight_xxz_$m.txt") for m in methods)
 dense_output = joinpath(outdir, "evs_weight_xxz_dense.txt")
 for m in methods
   initialize_output(runs_outputs[m],
-    "[sample, max_weight ($N = uncapped), time (s), GC time (s), stop layer, s (1 budget, 0 end of circuit, 2 wall time), max |err|, mean |err|, |err| at the last layer both recorded, peak n. of Paulis, switch gate ($n_gates = never, -1 = :pp); reference: $ref_name; one block per n]",
+    "[sample, max_weight ($N = no cap), time (s), GC time (s), stop layer, s (1 budget, 0 end of circuit, 2 wall time), max |err|, mean |err|, |err| at the last layer both recorded, peak n. of Paulis, switch gate ($n_gates = never, -1 = :pp); reference: $ref_name; one block per n]",
     param_info)
   initialize_output(sum_outputs[m],
-    "[max_weight ($N = uncapped), mean time (s), std. err., mean GC time (s), mean max |err|, std. err., mean mean |err|, mean peak n. of Paulis, n. of runs stopped early (s ≠ 0); over the samples, all kept; reference: $ref_name; one block per n]",
+    "[max_weight ($N = no cap), mean time (s), std. err., mean GC time (s), mean max |err|, std. err., mean mean |err|, mean peak n. of Paulis, n. of runs stopped early (s ≠ 0); over the samples, all kept; reference: $ref_name; one block per n]",
     param_info)
   initialize_output(evs_outputs[m],
     "[layer, ⟨O⟩, ⟨O⟩_ref, err = ⟨O⟩ − ⟨O⟩_ref, n. of Paulis, mean Pauli weight (NaN before PP); O = transferred magnetization; reference: $ref_name; one block per (n, sample, max_weight)]",
@@ -248,8 +253,7 @@ reference == :dense && initialize_output(dense_output,
 # == Runs =====================================================================
 
 # Warm-up (compilation), untimed: every method on sample 0 (its own draws) at the first
-# doping count, with the smallest cap (cheap; the cap is always a Float64, so uncapped runs
-# use the same compiled code)
+# doping count, with the smallest cap (cheap; the cap is always a Float64)
 let n = first(magic_counts), ph = doped_phases(sample_mask(0, n))
   for m in methods
     run_method(m, Float64(minimum(max_weights)), sample_onebitinds(0), gates_ref, ph, layer_ends)
@@ -257,10 +261,11 @@ let n = first(magic_counts), ph = doped_phases(sample_mask(0, n))
 end
 
 log_message("Weight_xxz.jl: $(length(magic_counts)) doping count(s) × $samples sample(s) × \
-$(length(methods)) method(s) × $(length(caps)) weight cap(s) (incl. uncapped), N = $N, t = $t, \
+$(length(methods)) method(s) × $(length(caps)) weight cap(s), N = $N, t = $t, \
 reference: $ref_name; runs one after another.")
 
 meanerr(xs) = length(xs) < 2 ? NaN : std(xs) / sqrt(length(xs))
+errstat(f, xs) = isempty(xs) ? NaN : f(xs)   # NaN when there is no error estimate
 
 for n in magic_counts
   # rows[m][k]: one NamedTuple per sample, for cap caps[k]
@@ -288,13 +293,14 @@ for n in magic_counts
       for (k, w) in enumerate(caps)
         GC.gc()
         out, t_run, _, t_gc = @timed run_method(m, w, onebitinds, gates, phases, layer_ends)
-        isinf(w) && reference == :nocap && (ref = out.evs)
-        L = min(length(out.evs), length(ref))
-        err = out.evs[1:L] .- ref[1:L]
-        abserr = abs.(err)
+        # the :maxweight reference run itself has no error estimate
+        self_ref = reference == :maxweight && k == 1
+        self_ref && (ref = out.evs)
+        L = self_ref ? 0 : min(length(out.evs), length(ref))
+        abserr = abs.(out.evs[1:L] .- ref[1:L])
         peakNP = maximum(filter(!isnan, out.NP); init = 0.0)
         log_message("n = $n sample $i $m max_weight = $(caplabel(w)): $(round(t_run, digits = 2)) s, \
-stop layer $(length(out.evs) - 1) (s = $(out.s)), max |err| = $(maximum(abserr)), \
+stop layer $(length(out.evs) - 1) (s = $(out.s)), max |err| = $(errstat(maximum, abserr)), \
 peak n. of Paulis $(Int(peakNP))")
         open(evs_outputs[m], "a") do io
           println(io, label_header((sample_label..., "max_weight" => caplabel(w)), nothing))
@@ -306,7 +312,8 @@ peak n. of Paulis $(Int(peakNP))")
           print(io, "\n\n")
         end
         push!(rows[m][k], (i = i, time = t_run, gc = t_gc, l = length(out.evs) - 1, s = out.s,
-          maxerr = maximum(abserr), meanerr = mean(abserr), lasterr = last(abserr),
+          maxerr = errstat(maximum, abserr), meanerr = errstat(mean, abserr),
+          lasterr = errstat(last, abserr),
           peakNP = Int(peakNP), s_switch = out.s_switch))
       end
     end
